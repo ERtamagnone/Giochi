@@ -1,5 +1,6 @@
 import { Host, Guest, store, cleanCode, cleanName, CODE_LENGTH } from './net.js';
-import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent, standingsTable, hideBanner, closeQr, colorHelp } from './ui.js';
+import { h, renderHome, renderLobby, renderTable, renderEnd, renderGuideEnd, renderWaiting, resetTable, rulesContent, standingsTable, hideBanner, closeQr, colorHelp } from './ui.js';
+import { watchUpdates } from './update.js';
 import { startScan } from './scan.js';
 import { stopFx } from './fx.js';
 import { play as sound } from './sound.js';
@@ -40,7 +41,7 @@ function openDialog(content, buttons = []) {
 }
 dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
 
-const rules = () => openDialog(rulesContent(), [['Ho capito', 'main']]);
+const rules = () => openDialog(rulesContent(), [['Ho capito', 'main'], ...(session ? [] : [['Fai la partita guidata', '', () => startGuide(null)]])]);
 
 function showLink(ok, info) {
   if (ok) { linkBox.hidden = true; return; }
@@ -83,7 +84,12 @@ const events = {
     if (el) el.textContent = serverText;
   },
   error: toast,
-  fatal(text) { end(); openDialog([h('h2', {}, 'Sei fuori dalla stanza'), h('p', {}, text)], [['Va bene', 'main']]); },
+  fatal(text, old) {
+    const { code } = session || {};
+    end();
+    if (old && code) history.replaceState(null, '', `#${code}`); // dopo l'aggiornamento il codice è già scritto
+    openDialog([h('h2', {}, old ? 'Aggiorna l’app' : 'Sei fuori dalla stanza'), h('p', {}, text)], old ? [['Aggiorna', 'main', reload], ['Chiudi', '']] : [['Va bene', 'main']]);
+  },
 };
 
 function end() {
@@ -103,33 +109,70 @@ function end() {
   draw();
 }
 
-function saveName(raw) {
+function readName(raw) {
   const name = cleanName(raw);
-  if (!name) { toast('Scrivi il tuo nome'); document.getElementById('name')?.focus(); return null; }
-  store.set('name', name);
+  if (!name) { toast('Scrivi il tuo nome'); document.getElementById('name')?.focus(); }
   return name;
 }
 
+/* ---------- Partita guidata ---------- */
+
+/** next: che cosa fare dopo ({ t: 'create' | 'solo' | 'join', name, code }), oppure null. */
+function startGuide(next) {
+  store.set('guide', 'yes');
+  store.del('guest');
+  session = new Host(events, { name: next?.name || store.get('name') || 'Tu', guide: { next } });
+}
+
+function go(next) {
+  if (next.t === 'join') { act.join(next.name, next.code); return; }
+  store.del('guest');
+  session = new Host(events, { name: next.name, solo: next.t === 'solo' });
+}
+
+/** Alla prima partita chiede se si vuole imparare. Chi ha già giocato o risposto non viene più disturbato. */
+function firstTime(next) {
+  if (store.get('guide') || store.get('name')) return false;
+  const start = (fn) => () => { store.set('name', next.name); fn(next); };
+  openDialog([h('h2', {}, 'È la tua prima partita?'),
+    h('p', {}, 'Prima di iniziare puoi fare una breve partita guidata contro un bot: impari le regole giocando.'),
+    next.t === 'join' && h('p', {}, 'Se gli amici stanno per iniziare, saltala: la ritrovi in “Come si gioca”.')].filter(Boolean),
+  [['Sì, fammi vedere', 'main', start(startGuide)], ['No, so già giocare', '', start((n) => { store.set('guide', 'no'); go(n); })]]);
+  return true;
+}
+
 const act = {
+  skipGuide() {
+    const { next } = session.guide;
+    end();
+    if (next) go(next);
+  },
+  guideAgain() {
+    const { next } = session.guide;
+    end();
+    startGuide(next);
+  },
   create(rawName) {
-    const name = saveName(rawName);
-    if (!name) return;
-    store.del('guest');
-    session = new Host(events, { name });
+    const next = { t: 'create', name: readName(rawName) };
+    if (!next.name || firstTime(next)) return;
+    store.set('name', next.name);
+    go(next);
   },
   solo(rawName) {
-    const name = saveName(rawName);
-    if (!name) return;
-    store.del('guest');
-    session = new Host(events, { name, solo: true });
+    const next = { t: 'solo', name: readName(rawName) };
+    if (!next.name || firstTime(next)) return;
+    store.set('name', next.name);
+    go(next);
   },
   bots(n) { session.setBots(n); },
   decks(n) { session.setDecks(n); },
   join(rawName, rawCode) {
-    const name = saveName(rawName);
+    const name = readName(rawName);
     if (!name) return;
     const code = cleanCode(rawCode);
     if (code.length !== CODE_LENGTH) { toast('Il codice ha 5 lettere'); document.getElementById('code')?.focus(); return; }
+    if (firstTime({ t: 'join', name, code })) return;
+    store.set('name', name);
     session = new Guest(events, { code, name });
     renderWaiting(root, `Entro nella stanza ${code}…`, serverText, end);
   },
@@ -201,10 +244,26 @@ const roomUrl = () => `${location.origin}${location.pathname}#${state.code}`;
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const hashCode = () => { const c = cleanCode(location.hash); return c.length === CODE_LENGTH ? c : ''; };
 
+/* ---------- Aggiornamento ---------- */
+
+let updateReady = false;
+const updateBox = document.getElementById('update');
+const reload = () => location.reload(); // la stanza riprende da sola
+updateBox.append(h('p', {}, 'È pronta una versione nuova'), h('button.btn.main', { type: 'button', onclick: reload }, 'Aggiorna'));
+
+/** L'avviso compare solo se c'è davvero una versione nuova, e mai durante una partita. */
+function showUpdate() {
+  const playing = state?.stage === 'game' && (state.view.phase !== 'end' || lastCard);
+  updateBox.hidden = !updateReady || playing;
+  document.body.classList.toggle('has-update', !updateBox.hidden);
+}
+
 function draw() {
+  showUpdate();
   if (!session) renderHome(root, { name: store.get('name') || '', code: hashCode(), install: !installed(), act });
   else if (!state) return;
   else if (state.stage === 'lobby') { stopFx(); renderLobby(root, state, { url: roomUrl(), serverText, act }); }
+  else if (state.guide && state.view.phase === 'end' && !lastCard) { hideBanner(); renderGuideEnd(root, state, { next: session.guide.next, act }); }
   else if (state.view.phase === 'end' && !lastCard) { hideBanner(); renderEnd(root, state, { rows: standings(), act }); }
   else renderTable(root, state, act);
 }
@@ -229,13 +288,13 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); inst
 window.addEventListener('appinstalled', () => { installEvent = null; if (!session) draw(); });
 window.addEventListener('hashchange', () => { if (!session) draw(); });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+watchUpdates(() => { updateReady = true; showUpdate(); });
 
 /* ---------- Avvio: riprende la stanza se l'app era stata chiusa o ricaricata ---------- */
 
 const recent = (s) => s && Date.now() - s.at < RESUME_MS && (!hashCode() || hashCode() === s.code);
 const savedHost = store.get('host');
 const savedGuest = store.get('guest');
-if (recent(savedHost)) session = new Host(events, { saved: savedHost });
+if (recent(savedHost) || (savedHost?.guide && Date.now() - savedHost.at < RESUME_MS)) session = new Host(events, { saved: savedHost });
 else if (recent(savedGuest)) act.join(savedGuest.name, savedGuest.code);
 else draw();

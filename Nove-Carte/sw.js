@@ -1,7 +1,7 @@
 // Prima la rete, così tutti hanno la stessa versione; la copia salvata serve se la rete manca o è lenta.
-const CACHE = 'nove-carte-v10';
+const CACHE = 'nove-carte-v11'; // uguale a BUILD in js/update.js
 const FILES = [
-  './', 'style.css', 'js/app.js', 'js/ui.js', 'js/net.js', 'js/relay.js', 'js/engine.js', 'js/bot.js', 'js/fx.js', 'js/sound.js', 'js/scores.js', 'js/scan.js', 'vendor/jsqr.js',
+  './', 'style.css', 'js/app.js', 'js/ui.js', 'js/net.js', 'js/relay.js', 'js/engine.js', 'js/bot.js', 'js/fx.js', 'js/sound.js', 'js/update.js', 'js/guide.js', 'js/awards.js', 'js/scores.js', 'js/scan.js', 'vendor/jsqr.js',
   'vendor/qrcode.js', 'vendor/bricolage.woff2',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png',
 ];
@@ -12,8 +12,11 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
     .then((keys) => Promise.all(keys.filter((k) => k.startsWith('nove-carte-') && k !== CACHE).map((k) => caches.delete(k))))
-    .then(() => self.clients.claim()));
+    .then(() => self.clients.claim())
+    .then(() => self.clients.matchAll())
+    .then((pages) => pages.forEach((page) => page.postMessage({ cache: CACHE }))));
 });
+self.addEventListener('message', (e) => { if (e.data === 'version') e.source.postMessage({ cache: CACHE }); });
 self.addEventListener('fetch', (e) => {
   const { request } = e;
   if (request.method !== 'GET' || !request.url.startsWith(self.registration.scope)) return;

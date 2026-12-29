@@ -36,7 +36,7 @@ export function createGame(names, { decks, rnd = randomInt } = {}) {
     const down = deck.splice(-3);
     const up = deck.splice(-3);
     const hand = deck.splice(-3);
-    return { name, down, up, hand, dealt: { up: [...up], hand: [...hand] }, ready: false, place: 0 };
+    return { name, down, up, hand, dealt: { up: [...up], hand: [...hand] }, ready: false, place: 0, stats: { taken: 0, tens: 0, twos: 0, risks: 0, fails: 0, adds: 0 } };
   });
   return {
     id: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join(''),
@@ -97,6 +97,13 @@ function setChain(g, i, drawn, r) {
   g.chain = cards.length ? { p: i, cards } : null;
 }
 
+/** Contatori per i premi di fine partita. Le partite salvate da versioni vecchie non li hanno. */
+function tally(p, key, n = 1) { if (p.stats) p.stats[key] += n; }
+function tallyPower(p, cards) {
+  if (rank(cards[0]) === 10) tally(p, 'tens', cards.length);
+  if (rank(cards[0]) === 2) tally(p, 'twos', cards.length);
+}
+
 function nextTurn(g) {
   g.again = false;
   do g.turn = (g.turn + 1) % g.players.length; while (g.players[g.turn].place);
@@ -106,6 +113,7 @@ function nextTurn(g) {
 function putDown(g, i, cards, from, slot) {
   const p = g.players[i];
   const r = rank(cards[0]);
+  tallyPower(p, cards);
   g.pile.push(...cards);
   if (r === 10) g.burned.push(...g.pile.splice(0));
   const drawn = refill(g, p);
@@ -129,6 +137,8 @@ function putDown(g, i, cards, from, slot) {
 
 function takePile(g, i, extra, kind, slot) {
   const count = g.pile.length;
+  tally(g.players[i], 'taken', count + extra.length);
+  if (extra.length) tally(g.players[i], 'fails');
   g.players[i].hand.push(...g.pile.splice(0), ...extra);
   addLog(g, { k: kind, p: i, cards: extra, count, slot });
   nextTurn(g);
@@ -170,6 +180,8 @@ export function applyMove(g, i, move) {
     const r = rank(cards[0]);
     g.seq++;
     p.hand = p.hand.filter((c) => !cards.includes(c));
+    tally(p, 'adds', cards.length);
+    tallyPower(p, cards);
     (r === 10 ? g.burned : g.pile).push(...cards);
     const drawn = refill(g, p);
     const now = sourceOf(p);
@@ -206,7 +218,7 @@ export function applyMove(g, i, move) {
     if (!legal.risk) fail('Non puoi rischiare adesso.');
     start();
     const card = g.deck.pop();
-    if (fits(g, card)) putDown(g, i, [card], 'deck');
+    if (fits(g, card)) { tally(p, 'risks'); putDown(g, i, [card], 'deck'); }
     else takePile(g, i, [card], 'riskfail');
   } else fail('Mossa non valida.');
   return g;

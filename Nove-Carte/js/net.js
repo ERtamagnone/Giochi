@@ -1,7 +1,9 @@
 // Stanze online. I messaggi passano dai server di relay.js, cifrati per ogni giocatore. Il telefono di chi crea la stanza (Host) fa da arbitro:
 // tiene lo stato, controlla le mosse e manda a ciascuno solo ciò che può vedere.
-import { createGame, applyMove, autoMove, viewFor, MoveError, MAX_PLAYERS, MIN_PLAYERS, MAX_DECKS, decksFor, minDecks } from './engine.js';
-import { botMove, BOT_NAMES } from './bot.js';
+import { createGame, applyMove, viewFor, MoveError, MAX_PLAYERS, MIN_PLAYERS, MAX_DECKS, decksFor, minDecks } from './engine.js';
+import { autoPlay, BOT_NAMES } from './bot.js';
+import { awardsFor } from './awards.js';
+import { guideGame } from './guide.js';
 import { Relay, SERVERS, makeKeys, sharedKey, seal, unseal, topicFor } from './relay.js';
 
 const VERSION = 5; // da aumentare se cambiano i messaggi o le regole
@@ -58,7 +60,7 @@ const ID = /^[0-9a-f]{32}$/;
 
 export class Host {
   /** on.state(snapshot), on.link(ok, info), on.servers(collegati, totale), on.error(testo), on.fatal(testo) */
-  constructor(on, { name, saved, solo = false } = {}) {
+  constructor(on, { name, saved, solo = false, guide = null } = {}) {
     this.on = on;
     this.conns = new Map(); // id giocatore -> canale
     this.guests = new Map(); // id telefono -> promessa del canale
@@ -69,11 +71,15 @@ export class Host {
       this.members = saved.members.map((m) => ({ ...m, online: m.id === 0 || !!m.bot }));
       this.decks = saved.decks || null;
       this.solo = !!saved.solo;
+      this.guide = saved.guide || null;
+      this.kept = saved.kept || {};
       this.game = saved.game;
       this.seats = saved.seats;
       this.nextId = saved.nextId;
     } else {
-      this.solo = solo;   // da soli contro i bot: niente rete
+      this.guide = guide; // partita guidata: { next } dice che cosa fare dopo
+      this.kept = {};     // badge di chi è scollegato ma non è uscito dalla stanza
+      this.solo = solo || !!guide; // da soli contro i bot: niente rete
       this.decks = null;  // null: numero consigliato
       this.code = solo ? '' : newCode();
       this.members = [{ id: 0, token: null, name: cleanName(name) || 'Giocatore', online: true, auto: false }];
@@ -85,6 +91,11 @@ export class Host {
     if (!this.solo) this.open().catch(() => on.fatal('Questo browser non permette il gioco online. Prova con Chrome o Safari aggiornati.'));
     this.timer = setInterval(() => this.heartbeat(), PING_MS);
     if (!saved && solo) this.addBots(3);
+    if (!saved && guide) {
+      this.addBots(1);
+      this.seats = this.members.map((m) => m.id);
+      this.game = guideGame(this.members.map((m) => m.name));
+    }
     queueMicrotask(() => this.changed());
   }
 
@@ -152,16 +163,22 @@ export class Host {
   member(id) { return this.members.find((m) => m.id === id); }
 
   hello(conn, msg) {
+    if (conn.member !== undefined && !this.member(conn.member)) conn.member = undefined; // era scollegato a fine partita
     if (conn.member !== undefined) { if (this.conns.get(conn.member) === conn) this.sendState(conn.member, conn); return; }
     const refuse = (text) => conn.send({ t: 'refused', text });
-    if (msg.v !== VERSION) return refuse('Versione diversa dal creatore della stanza. Chiudete e riaprite l’app su tutti i telefoni.');
+    if (msg.v !== VERSION) {
+      conn.send(msg.v < VERSION ? { t: 'refused', update: true, text: 'La tua app è una versione vecchia. Aggiornala e rientra nella stanza.' }
+        : { t: 'refused', text: 'Chi ha creato la stanza ha una versione vecchia dell’app: deve aggiornarla.' });
+      return;
+    }
     if (typeof msg.token !== 'string' || msg.token.length !== 32) return refuse('Collegamento non valido.');
     let m = this.members.find((x) => x.token === msg.token);
     if (!m) {
       if (this.game) return refuse('La partita è già iniziata. Potrai entrare alla prossima.');
       if (this.members.length >= MAX_PLAYERS) this.removeBot(); // un amico prende il posto di un bot
       if (this.members.length >= MAX_PLAYERS) return refuse('La stanza è piena: massimo 12 giocatori.');
-      m = { id: this.nextId++, token: msg.token, name: this.uniqueName(msg.name), online: true, auto: false };
+      m = { id: this.nextId++, token: msg.token, name: this.uniqueName(msg.name), online: true, auto: false, badges: this.kept[msg.token] };
+      delete this.kept[msg.token];
       this.members.push(m);
     }
     const old = this.conns.get(m.id);
@@ -187,7 +204,8 @@ export class Host {
     conn.member = undefined;
     const m = this.member(id);
     if (!m) return;
-    if (this.game) { m.online = false; m.auto = true; } else this.members = this.members.filter((x) => x !== m);
+    if (this.game) { m.online = false; m.auto = true; m.token = null; m.badges = undefined; } // uscendo i badge si annullano
+    else this.members = this.members.filter((x) => x !== m);
     this.changed();
   }
 
@@ -229,6 +247,18 @@ export class Host {
     this.changed();
   }
 
+  /** A fine partita assegna i premi: diventano badge, che si sommano finché si resta nella stanza. */
+  reward() {
+    const g = this.game;
+    if (g?.phase !== 'end' || g.awards || this.guide) return;
+    g.awards = awardsFor(g.players);
+    for (const { id, p } of g.awards) {
+      const m = this.member(this.seats[p]);
+      if (!m || (!m.bot && m.id !== 0 && !m.token)) continue; // è uscito dalla stanza
+      m.badges = { ...m.badges, [id]: (m.badges?.[id] || 0) + 1 };
+    }
+  }
+
   start() {
     const ready = this.members.filter((m) => m.online);
     if (this.game || ready.length < MIN_PLAYERS) return;
@@ -243,6 +273,7 @@ export class Host {
     if (this.game?.phase !== 'end') return;
     this.game = null;
     this.seats = [];
+    for (const m of this.members) if (!m.online && m.token && m.badges) this.kept[m.token] = m.badges;
     this.members = this.members.filter((m) => m.online);
     this.changed();
   }
@@ -283,10 +314,10 @@ export class Host {
     // I bot lasciano il tempo di seguire le animazioni; se tutte le persone hanno finito, accelerano.
     const watching = this.seats.some((_, i) => !auto(i) && !g.players[i].place);
     let wait = !bot(seat) ? AUTO_MS : adding ? 900 : g.phase === 'swap' ? 500 : watching ? 1300 + Math.random() * 700 : 750;
-    if (g.chain && !adding && !auto(g.chain.p)) wait = AUTO_MS * 3; // tempo per aggiungere una carta uguale
+    if (g.chain && !adding && !auto(g.chain.p)) wait = this.guide ? 10000 : AUTO_MS * 3; // tempo per aggiungere una carta uguale, e per leggere il suggerimento
     this.autoTimer = setTimeout(() => {
       if (g !== this.game || !auto(seat)) return;
-      const think = () => (bot(seat) ? botMove(viewFor(g, seat)) : autoMove(g, seat));
+      const think = () => autoPlay(g, seat, bot(seat));
       let move = think();
       if (!move) return;
       do applyMove(g, seat, move); while (g.phase === 'swap' && (move = think())); // tutti gli scambi in una volta
@@ -295,12 +326,12 @@ export class Host {
   }
 
   snapshot(id) {
-    const base = { code: this.code, host: id === 0, solo: this.solo };
+    const base = { code: this.code, host: id === 0, solo: this.solo, guide: !!this.guide };
     if (!this.game) {
       const n = this.members.length;
       return {
         ...base, stage: 'lobby', you: id,
-        members: this.members.map(({ id: mid, name, online, bot }) => ({ id: mid, name, online, bot: !!bot })),
+        members: this.members.map(({ id: mid, name, online, bot, badges }) => ({ id: mid, name, online, bot: !!bot, badges })),
         bots: this.members.filter((m) => m.bot).length,
         decks: { count: Math.max(this.decks || decksFor(n), minDecks(n)), min: minDecks(n), max: MAX_DECKS, best: decksFor(n) },
       };
@@ -311,8 +342,10 @@ export class Host {
       p.online = !!m?.online;
       p.auto = !!m?.auto;
       p.bot = !!m?.bot;
+      p.badges = m?.badges;
       p.isHost = this.seats[i] === 0;
     });
+    if (this.game.awards) view.awards = this.game.awards;
     return { ...base, stage: 'game', view };
   }
 
@@ -320,9 +353,10 @@ export class Host {
 
   changed() {
     if (this.closed) return;
+    this.reward();
     this.rev++;
-    const { code, members, game, seats, nextId, decks, solo } = this;
-    store.set('host', { code, members, game, seats, nextId, decks, solo, at: Date.now() });
+    const { code, members, game, seats, nextId, decks, solo, guide, kept } = this;
+    store.set('host', { code, members, game, seats, nextId, decks, solo, guide, kept, at: Date.now() });
     for (const [id, conn] of this.conns) this.sendState(id, conn);
     this.on.state(this.snapshot(0));
     this.scheduleAuto();
@@ -410,7 +444,7 @@ export class Guest {
       this.on.link(true);
       this.on.state(msg.state);
     } else if (msg.t === 'error') this.on.error(String(msg.text));
-    else if (msg.t === 'refused') { this.stop(); this.on.fatal(String(msg.text)); }
+    else if (msg.t === 'refused') { this.stop(); this.on.fatal(String(msg.text), msg.update === true); }
   }
 
   async tell(msg) { (await this.channel?.catch(() => null))?.send(msg); }

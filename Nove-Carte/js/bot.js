@@ -1,5 +1,5 @@
 // Giocatore automatico. Riceve solo la sua vista (viewFor), quindi non può sbirciare le carte altrui.
-import { rank, MAX_PLAYERS } from './engine.js';
+import { autoMove, rank, viewFor, MAX_PLAYERS } from './engine.js';
 
 export const BOT_NAMES = ['Settebello', 'Fante', 'Regina', 'Briscola', 'Matta', 'Primiera', 'Mazziere', 'Scopa', 'Tressette', 'Picche', 'Bazza'];
 export const MAX_BOTS = MAX_PLAYERS - 1;
@@ -35,4 +35,17 @@ export function botMove(v, random = Math.random) {
   // Finché c'è il mazzo conviene non sprecare insieme le carte forti.
   const cards = v.deck && (power(r) || r >= 13) ? same.slice(0, 1) : same;
   return { t: 'play', cards: cards.length === v.hand.length ? [...cards, ...legal.extra] : cards };
+}
+
+/**
+ * Mossa del telefono: per un bot oppure al posto di chi è uscito.
+ * Strategie sempre uguali, in rari casi, si ripetono all'infinito: nelle partite lunghissime ogni tanto si gioca una carta a caso.
+ */
+export function autoPlay(g, i, bot) {
+  if (g.phase === 'play' && g.seq > 400 && Math.random() < 0.25) {
+    const v = viewFor(g, i);
+    const { cards } = v.legal;
+    if (cards.length && !v.legal.add.length) return { t: 'play', cards: [cards[Math.floor(Math.random() * cards.length)]] };
+  }
+  return bot ? botMove(viewFor(g, i)) : autoMove(g, i);
 }

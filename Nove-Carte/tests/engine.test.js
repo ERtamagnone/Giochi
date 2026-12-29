@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, applyMove, legalMoves, viewFor, autoMove, rank, decksFor, minDecks } from '../js/engine.js';
-import { botMove } from '../js/bot.js';
+import { autoPlay, botMove } from '../js/bot.js';
+import { AWARDS, awardsFor } from '../js/awards.js';
+import { DEAL, TIPS, guideGame, nextTip } from '../js/guide.js';
+import { readFileSync } from 'node:fs';
 
 const C = (r, s = 0, d = 0) => d * 52 + s * 13 + r - 2;
 const ranks = (a) => a.map(rank);
@@ -29,7 +32,7 @@ test('distribuzione e numero di mazzi', () => {
 test('scambio iniziale: qualsiasi carta, stesso posto, annullabile, bloccato dopo Pronto', () => {
   const g = createGame(['a', 'b']);
   const p = g.players[0];
-  p.up = [C(3), C(4), C(5)]; p.hand = [C(13), C(14), C(3, 1)];
+  p.up = [C(3), C(4), C(5)]; p.hand = [C(13), C(14), C(3, 1)]; p.down = [C(9), C(9, 1), C(9, 2)];
   p.dealt = { up: [...p.up], hand: [...p.hand] };
   applyMove(g, 0, { t: 'swap', up: C(3), hand: C(13) });
   assert.deepEqual(ranks(p.up), [13, 4, 5]);
@@ -227,7 +230,7 @@ test('i bot fanno solo mosse valide, tengono scoperte le carte migliori e finisc
       while (g.phase === 'play') {
         assert.ok(++moves < 20000);
         const i = g.chain ? g.chain.p : g.turn;
-        applyMove(g, i, botMove(viewFor(g, i)));
+        applyMove(g, i, autoPlay(g, i, true));
       }
     }
   }
@@ -247,7 +250,7 @@ test('partite casuali da 2 a 12 giocatori', () => {
         const i = g.turn;
         const l = legalMoves(g, i);
         let m;
-        if (k % 2) m = autoMove(g, i);
+        if (k % 2) m = autoPlay(g, i, false);
         else if (l.source === 'down') m = { t: 'blind', slot: pick(l.slots) };
         else if (l.take) m = { t: l.risk && Math.random() < 0.5 ? 'risk' : 'take' };
         else {
@@ -267,4 +270,80 @@ test('partite casuali da 2 a 12 giocatori', () => {
     }
   }
   console.log('partita più lunga:', longest, 'mosse');
+});
+
+test('chi sostituisce finisce anche le partite che la mossa semplice ripeterebbe all’infinito', () => {
+  for (let k = 0; k < 12000; k++) {
+    const g = createGame(['a', 'b', 'c']);
+    g.players.forEach((_, i) => applyMove(g, i, { t: 'ready' }));
+    while (g.phase === 'play') { applyMove(g, g.turn, autoPlay(g, g.turn, false)); assert.ok(g.seq < 5000, 'partita senza fine'); }
+  }
+});
+
+test('contatori per i premi: giusti e mai visibili agli altri', () => {
+  const g = createGame(['a', 'b']);
+  const set = (i, hand) => Object.assign(g.players[i], { hand, ready: true });
+  const c = (r, s = 0) => s * 13 + r - 2;
+  Object.assign(g, { phase: 'play', turn: 0, pile: [c(9)], deck: [c(4), c(12), c(5), c(6), c(10, 1)] });
+  set(0, [c(2), c(10), c(3)]); set(1, [c(3, 1), c(4, 1), c(5, 1)]);
+  applyMove(g, 0, { t: 'play', cards: [c(2)] });      // pesca il 10 di quadri
+  applyMove(g, 0, { t: 'play', cards: [c(10), c(10, 1)] });
+  assert.deepEqual(g.players[0].stats, { taken: 0, tens: 2, twos: 1, risks: 0, fails: 0, adds: 0 });
+  g.pile = [c(8)]; g.deck = [c(3, 2), c(9, 2)]; g.turn = 1;
+  applyMove(g, 1, { t: 'risk' });                     // 9: va bene
+  assert.equal(g.players[1].stats.risks, 1);
+  g.pile = [c(8), c(8, 1)]; g.deck = [c(3, 3)]; g.turn = 1; g.chain = null; g.players[1].hand = [c(4, 1)];
+  applyMove(g, 1, { t: 'risk' });                     // 3: non va bene
+  assert.deepEqual([g.players[1].stats.fails, g.players[1].stats.taken], [1, 3]);
+  assert.ok(!JSON.stringify(viewFor(g, 0)).includes('stats'));
+});
+
+test('premi: soglie, parità, persone diverse e partite vecchie', () => {
+  const p = (o) => ({ stats: { taken: 0, tens: 0, twos: 0, risks: 0, fails: 0, adds: 0, ...o } });
+  assert.deepEqual(awardsFor([p({ taken: 7, tens: 1 }), p({})]), []);
+  assert.deepEqual(awardsFor([p({ tens: 3 }), p({ tens: 3 }), p({ twos: 2 })]), [{ id: 'time', p: 2, n: 2 }]);
+  const all = awardsFor([p({ taken: 40, tens: 4, twos: 4 }), p({ adds: 2 }), p({ risks: 2 })]);
+  assert.deepEqual(all.map((a) => a.p).sort(), [0, 1, 2]);
+  assert.equal(awardsFor([p({ taken: 40, tens: 4, twos: 4, fails: 5 }), p({})]).length, 3);
+  assert.deepEqual(awardsFor([p({ tens: 5 }), {}]), []);
+  assert.equal(Object.keys(AWARDS).length, 6);
+});
+
+test('partita guidata: seguendo i suggerimenti compaiono tutti e si vince; giocando a caso finisce sempre', () => {
+  assert.equal(new Set([...DEAL.me.flat(), ...DEAL.bot.flat(), ...DEAL.deck]).size, 28);
+  const follow = (v, tip) => {
+    const of = (r) => v.legal.cards.filter((c) => rank(c) === r);
+    if (tip === 'stuck') return { t: v.legal.risk ? 'risk' : 'take' };
+    if (tip === 'two' || tip === 'ten') return { t: 'play', cards: of(tip === 'two' ? 2 : 10).slice(0, 1) };
+    if (tip === 'pair') return { t: 'play', cards: of(v.legal.cards.map(rank).find((r) => r !== 2 && r !== 10 && of(r).length > 1)) };
+    return botMove(v);
+  };
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const wild = (v) => {
+    const l = v.legal;
+    if (v.phase === 'swap') return { t: 'ready' };
+    if (l.add.length) return { t: 'add' };
+    if (l.source === 'down') return { t: 'blind', slot: pick(l.slots) };
+    return l.take ? { t: l.risk && Math.random() < 0.5 ? 'risk' : 'take' } : { t: 'play', cards: [pick(l.cards)] };
+  };
+  for (let k = 0; k < 400; k++) {
+    const g = guideGame(['Tu', 'Bot']);
+    const seen = [];
+    const good = k < 200;
+    while (g.phase !== 'end') {
+      const i = g.phase === 'swap' ? (g.players[0].ready ? 1 : 0) : g.chain ? g.chain.p : g.turn;
+      const v = viewFor(g, i);
+      const tip = i === 0 && nextTip(v, seen);
+      if (tip) { seen.push(tip.id); assert.ok(tip.text(v).length > 20 && !tip.text(v).includes('undefined')); }
+      applyMove(g, i, i === 0 && good ? follow(v, tip?.id) : i === 0 ? wild(v) : botMove(v));
+      assert.ok(g.seq < 20000);
+    }
+    if (good) { assert.equal(seen.length, TIPS.length); assert.equal(g.players[0].place, 1); }
+  }
+});
+
+test('il numero di versione è lo stesso nella pagina e nella copia salvata', () => {
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+  assert.equal(read('js/update.js').match(/BUILD = (\d+)/)[1], read('sw.js').match(/nove-carte-v(\d+)'/)[1]);
+  for (const f of read('js/app.js').matchAll(/from '\.\/(\w+)\.js'/g)) assert.ok(read('sw.js').includes(`js/${f[1]}.js`), f[1]);
 });

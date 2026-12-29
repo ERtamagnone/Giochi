@@ -1,6 +1,8 @@
 // Disegno delle schermate. Non conosce la rete: riceve lo stato e chiama le azioni passate da app.js.
 import { rank, suit } from './engine.js';
 import { MAX_BOTS } from './bot.js';
+import { AWARDS } from './awards.js';
+import { nextTip } from './guide.js';
 import { animateTable, calm, capture, confetti, dealTable, FLY, moveSelection, stopFx } from './fx.js';
 import { isOn, play as sound, toggle as toggleSound } from './sound.js';
 import { counts, pointsFor } from './scores.js';
@@ -69,6 +71,20 @@ const ICON = {
   soundOff: 'M3 9v6h4l5 5V4L7 9zm18.5 1.2-1.4-1.4-2.6 2.6-2.6-2.6-1.4 1.4 2.6 2.6-2.6 2.6 1.4 1.4 2.6-2.6 2.6 2.6 1.4-1.4-2.6-2.6z',
   exit: 'M5 3h8a2 2 0 0 1 2 2v3h-2V5H5v14h8v-3h2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm12.5 4.5L22 12l-4.5 4.5-1.4-1.4 2.1-2.1H9v-2h9.2l-2.1-2.1z',
 };
+const BADGE = {
+  magnet: 'M4 3h5v3H4zm11 0h5v3h-5zM4 8h5v4a3 3 0 0 0 6 0V8h5v4a8 8 0 0 1-16 0z',
+  king: 'M3 7l4.5 4L12 4l4.5 7L21 7l-2 10H5zM5 19h14v2H5z',
+  time: POWER[2],
+  brave: 'M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.6l-6.2 3.5 1.4-7L2 9.3l7-.8z',
+  unlucky: 'M7 14.5a4.3 4.3 0 0 1-.5-8.5A6 6 0 0 1 18 7.2a3.8 3.8 0 0 1-.5 7.3zM8 16.5l-1.5 5h2l1.5-5zm4 0l-1.5 5h2l1.5-5zm4 0l-1.5 5h2l1.5-5z',
+  quick: 'M13.5 1.5 4 14h6l-1.5 8.5L19 9.5h-6.5z',
+};
+const badge = (id, n) => h('span.badge', { class: id, role: 'img', 'aria-label': AWARDS[id].title + (n > 1 ? `, ${n} volte` : ''), title: AWARDS[id].title }, suitIcon(0, BADGE[id]), n > 1 && h('i', {}, n));
+/** Badge vinti nella stanza, i più ripetuti per primi. */
+const badges = (won, max = 6) => {
+  const list = Object.entries(won || {}).filter(([id]) => AWARDS[id]).sort((a, b) => b[1] - a[1]).slice(0, max);
+  return list.length > 0 && h('span.badges', {}, list.map(([id, n]) => badge(id, n)));
+};
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const cards = (n) => plural(n, 'carta', 'carte');
 const ORD = ['', '1°', '2°', '3°'];
@@ -103,6 +119,19 @@ let shownSeq = -1;     // ultima giocata già animata
 let shownView = null;  // stato già disegnato: se arriva lo stesso è solo una selezione
 let handScroll = 0;
 
+/** Suggerimento della partita guidata: uno per situazione, resta finché la situazione non cambia. */
+let tips = { seen: [] };
+function guideTip(v) {
+  if (tips.id !== v.id) tips = { id: v.id, seen: [], seq: -1, tip: null };
+  const choosing = v.phase === 'swap' && tips.tip?.when(v); // resta per tutta la scelta, anche se il bot è già pronto
+  if (tips.seq !== v.seq && !choosing) {
+    tips.seq = v.seq;
+    tips.tip = nextTip(v, tips.seen);
+    if (tips.tip) tips.seen.push(tips.tip.id);
+  }
+  return tips.tip && h('div.tip', { role: 'status', class: tips.shown === tips.tip ? '' : 'new' }, h('b', {}, (tips.shown = tips.tip).title), h('p', {}, tips.tip.text(v)));
+}
+
 export function resetTable() {
   closeQr(); picked = []; swapUp = swapHand = null; shownSeq = -1; shownView = null; handScroll = 0; stopFx(); hideBanner(); }
 
@@ -119,7 +148,7 @@ function seat(v, i, state, act) {
   return h('section.seat', {
     class: [v.phase === 'play' && v.turn === i && 'turn', !p.online && 'offline'].filter(Boolean).join(' '),
     'data-seat': i, 'aria-label': `${p.name}, ${cards(p.hand)} in mano`,
-  }, h('span.who', {}, p.bot && botIcon(), p.name), status && h('span.count', { title: 'Carte in mano' }, status), body);
+  }, h('span.who', {}, p.bot && botIcon(), p.name), status && h('span.count', { title: 'Carte in mano' }, status), body, v.phase === 'play' && badges(p.badges, 3));
 }
 
 // Avversari attorno al tavolo: quanti su ogni lato, quanti in alto.
@@ -236,7 +265,7 @@ function mySide(v, act, redraw, starting) {
     const wait = v.players.filter((p) => !p.ready).map((p) => p.name);
     actions = h('p', {}, wait.length > 3 ? `Aspettiamo ${wait.length} giocatori` : `Aspettiamo ${wait.join(', ')}`);
   } else if (legal.add.length) {
-    actions = h('button.btn.main', { type: 'button', onclick: () => act.play({ t: 'add' }) }, `Butta anche ${legal.add.length > 1 ? `i ${legal.add.length}` : 'il'} ${NAME[rank(legal.add[0])]} che hai pescato`);
+    actions = h('button.btn.main', { type: 'button', onclick: () => act.play({ t: 'add' }) }, legal.add.length > 1 ? `Butta anche le ${legal.add.length} carte uguali pescate` : `Butta anche ${{ 8: 'l’', 12: 'la ', 14: 'l’' }[rank(legal.add[0])] || 'il '}${NAME[rank(legal.add[0])]} che hai pescato`);
   } else if (!myTurn) actions = h('p.muted', {}, v.phase === 'end' ? 'Partita finita' : `Tocca a ${v.players[v.turn].name}`);
   else if (legal.source === 'down') actions = h('p', {}, 'Tocca una delle tue carte coperte');
   else if (legal.take) {
@@ -259,6 +288,7 @@ function mySide(v, act, redraw, starting) {
   return [h('div.mine', { class: cls },
     myTurn && h('strong.your-turn', {}, v.again ? 'Ancora tu!' : 'Tocca a te!'),
     v.hand.length > 3 && h('span.in-hand', { role: 'img', 'aria-label': `${v.hand.length} carte in mano` }, handCount(v.hand.length)),
+    v.phase === 'play' && me.badges && h('div.my-badges', {}, badges(me.badges, 3)),
     hand, h('div.bank', {}, bench),
     hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
 }
@@ -319,13 +349,14 @@ export function renderTable(root, state, act) {
   const [mine, hand] = mySide(v, act, redraw, starting);
   const rivals = v.players.length - 1;
   const cols = rivals <= 3 ? rivals : rivals === 5 || rivals === 6 ? 3 : 4;
-  root.replaceChildren(h('div.table', { class: v.phase === 'swap' ? 'choosing' : '', style: { '--cols': cols, '--rows': Math.ceil(rivals / cols) } },
+  root.replaceChildren(h('div.table', { class: [v.phase === 'swap' && 'choosing', state.guide && 'guiding'].filter(Boolean).join(' '), style: { '--cols': cols, '--rows': Math.ceil(rivals / cols) } },
     h('div.bar', {}, h('strong', {}, 'Nove carte'), h('div', {},
       soundButton(),
-      h('button.icon-btn', { type: 'button', 'aria-label': 'Regole', title: 'Regole', onclick: act.rules }, suitIcon(0, ICON.rules)),
-      h('button.icon-btn', { type: 'button', 'aria-label': 'Esci', title: 'Esci', onclick: act.leave }, suitIcon(0, ICON.exit)))),
+      !state.guide && h('button.icon-btn', { type: 'button', 'aria-label': 'Regole', title: 'Regole', onclick: act.rules }, suitIcon(0, ICON.rules)),
+      state.guide ? h('button.link', { type: 'button', onclick: act.skipGuide }, 'Salta')
+        : h('button.icon-btn', { type: 'button', 'aria-label': 'Esci', title: 'Esci', onclick: act.leave }, suitIcon(0, ICON.exit)))),
     board(v, state, act),
-    h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Scegli le tue carte scoperte' : news(v)), mine));
+    (state.guide && guideTip(v)) || h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Scegli le tue carte scoperte' : news(v)), mine));
   hand.scrollLeft = handScroll;
   if (arrived && event) { announce(root, v, event); playSound(event); }
   if (dealing) dealTable(root, card);
@@ -452,7 +483,7 @@ export function renderLobby(root, state, { url, serverText, act }) {
     settings(state, act),
     h('div', {}, h('p.muted', {}, plural(members.length, 'giocatore', 'giocatori') + ' su 12'),
       h('ul.people', {}, members.map((m) => h('li', { class: m.online ? '' : 'off' }, m.bot && botIcon(), m.name,
-        h('span.tag', {}, [m.id === you && 'tu', m.id === 0 && 'crea la stanza', m.bot && 'bot', !m.online && 'scollegato'].filter(Boolean).join(', ')),
+        h('span.tag', {}, [m.id === you && 'tu', m.id === 0 && 'crea la stanza', m.bot && 'bot', !m.online && 'scollegato'].filter(Boolean).join(', ')), badges(m.badges),
         host && m.id !== 0 && !m.bot && h('button.link', { type: 'button', onclick: () => act.kick(m.id), 'aria-label': `Togli ${m.name}` }, 'Togli'))))),
     h('div.stack.push', {},
       host ? [
@@ -499,6 +530,10 @@ export function renderEnd(root, state, { rows, act }) {
     my !== 1 && h('p.muted', {}, my ? `Sei arrivato ${ORD[my]}` : 'Stavolta niente podio. Rivincita?'),
     h('ol.steps', {}, [2, 1, 3].map(step)),
     others.length > 0 && h('p.muted', {}, `Fuori dal podio: ${others.join(', ')}`),
+    v.awards?.length > 0 && h('section.awards', {}, h('h3', {}, 'Premi della partita'),
+      h('ul', {}, v.awards.filter((a) => AWARDS[a.id]).map((a) => h('li', {}, badge(a.id),
+        h('div', {}, h('b', {}, AWARDS[a.id].title), h('p', {}, h('span', {}, v.players[a.p].name), `: ${AWARDS[a.id].why(a.n)}`))))),
+      h('p.muted', {}, 'I badge restano finché non si esce dalla stanza.')),
     !state.solo && h('section.stack', {}, h('h3', {}, 'Classifica generale'), standingsTable(rows, gained)),
     h('div.stack.push.dock', {},
       state.host ? h('button.btn.main', { type: 'button', onclick: act.again }, 'Nuova partita') : h('p', {}, 'Chi ha creato la stanza può iniziare una nuova partita.'),
@@ -519,6 +554,20 @@ export const colorHelp = () => [
   list('La soluzione più semplice: apri il gioco con Chrome e installalo da lì.', 'Con Samsung Internet: apri Impostazioni, poi Labs, e attiva “Usa tema scuro del sito web”. Il nome può cambiare con la versione.', 'Con altri browser: nelle impostazioni spegni la modalità scura per i siti.'),
 ];
 const recolors = () => /SamsungBrowser/i.test(navigator.userAgent) && matchMedia('(prefers-color-scheme: dark)').matches;
+
+/** Fine della partita guidata. */
+export function renderGuideEnd(root, state, { next, act }) {
+  const won = state.view.players[state.view.me].place === 1;
+  stopFx();
+  root.replaceChildren(h('div.page', {},
+    h('div.stack', {}, h('h2', {}, 'Ora sai giocare!'),
+      h('p', {}, won ? 'E hai pure vinto. Le stesse regole valgono con gli amici, fino a 12.' : 'Stavolta ha vinto il bot, ma le regole ora le conosci. Valgono anche con gli amici, fino a 12.')),
+    h('p.muted', {}, 'Se hai un dubbio, durante la partita tocca il punto interrogativo in alto.'),
+    h('div.stack.push', {},
+      next ? h('button.btn.main', { type: 'button', onclick: act.skipGuide }, next.t === 'join' ? `Entra nella stanza ${next.code}` : next.t === 'create' ? 'Crea la stanza' : 'Gioca da solo')
+        : h('button.btn.main', { type: 'button', onclick: act.skipGuide }, 'Vai all’inizio'),
+      h('button.link', { type: 'button', onclick: act.guideAgain }, 'Rifai la partita guidata'))));
+}
 
 export function rulesContent() {
   return [
