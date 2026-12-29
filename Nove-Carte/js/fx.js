@@ -135,6 +135,24 @@ function scatter(faces, delay) {
   });
 }
 
+/** Millisecondi dopo cui l'ultima carta pescata lascia il mazzo. */
+export const lastDraw = (event) => (event?.k === 'play' && event.drew ? FLY + (event.cards.length - 1) * 50 + (event.drew - 1) * STAGGER : 0);
+
+/** Mazzo finito: resta al suo posto finché non parte l'ultima carta, poi il posto vuoto si accende. */
+function deckEnds(root, leaves) {
+  const slot = root.querySelector('.deck');
+  if (leaves) flyStill(div('card back'), measure(slot), leaves);
+  const box = slot.parentElement;
+  const delay = leaves + 120;
+  const at = measure(slot);
+  ring(at, 'dry', delay);
+  ring(at, 'dry thin', delay + 160);
+  run(box, [{ transform: 'scale(1)' }, { transform: 'scale(1.14)', offset: 0.35 }, { transform: 'scale(1)' }], { duration: 460, delay, easing: EASE_OUT, fill: 'none' });
+  const glow = (prop, el) => { const base = getComputedStyle(el)[prop]; run(el, [{ [prop]: base }, { [prop]: '#f4b73b', offset: 0.1 }, { [prop]: '#f4b73b', offset: 0.75 }, { [prop]: base }], { duration: 2000, delay, fill: 'none' }); };
+  glow('borderColor', slot);
+  glow('color', box);
+}
+
 /** Spostamenti brevi nella stessa zona: scorrere della mano, alzarsi di una carta scelta. */
 function settle(root, before, skip = new Set()) {
   // Il banco cambia misura quando la mano finisce o si riempie: si muovono i posti interi.
@@ -165,9 +183,9 @@ export function moveSelection(root, before) {
 
 /**
  * Anima il passaggio dal tavolo fotografato in `before` a quello appena disegnato.
- * event: ultima voce del registro, solo se nuova. face(id): disegna una carta.
+ * event: ultima voce del registro, solo se nuova. face(id): disegna una carta. emptied: il mazzo è appena finito.
  */
-export function animateTable(root, before, view, event, face) {
+export function animateTable(root, before, view, event, face, emptied) {
   if (!before) return;
   stopFx();
   if (calm.matches) return;
@@ -178,6 +196,7 @@ export function animateTable(root, before, view, event, face) {
   const el = (zone, c) => root.querySelector(`.${zone} [data-card="${c}"]`);
   const failed = event && (event.k === 'riskfail' || event.k === 'blindfail');
   let next = 0; // quando possono partire le carte successive
+  if (emptied) deckEnds(root, lastDraw(event));
 
   if (event && (event.k === 'play' || failed)) {
     event.cards.forEach((c, i) => {

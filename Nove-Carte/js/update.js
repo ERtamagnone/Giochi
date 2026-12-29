@@ -1,5 +1,5 @@
 // Avvisa solo quando il telefono ha già scaricato una versione diversa da quella aperta. Altrimenti non fa nulla.
-export const BUILD = 11; // uguale al numero di CACHE in sw.js: si aumentano insieme
+export const BUILD = 12; // uguale al numero di CACHE in sw.js: si aumentano insieme
 
 const EVERY = 30 * 60 * 1000;
 

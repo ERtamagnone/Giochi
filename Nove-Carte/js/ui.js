@@ -3,7 +3,7 @@ import { rank, suit } from './engine.js';
 import { MAX_BOTS } from './bot.js';
 import { AWARDS } from './awards.js';
 import { nextTip } from './guide.js';
-import { animateTable, calm, capture, confetti, dealTable, FLY, moveSelection, stopFx } from './fx.js';
+import { animateTable, lastDraw, calm, capture, confetti, dealTable, FLY, moveSelection, stopFx } from './fx.js';
 import { isOn, play as sound, toggle as toggleSound } from './sound.js';
 import { counts, pointsFor } from './scores.js';
 
@@ -293,25 +293,34 @@ function mySide(v, act, redraw, starting) {
     hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
 }
 
-/** Avvisa tutti quando qualcuno finisce la mano, le scoperte o tutte le carte. */
+/** Avvisa tutti quando qualcuno finisce la mano, le scoperte o tutte le carte, e quando finisce il mazzo. */
 let bannerTimer;
-function announce(root, v, e) {
-  if (!e.stage && !e.place) return;
+function announce(root, v, e, emptied) {
+  const line = root.querySelector('.news'); // nella partita guidata può esserci un suggerimento, che non va coperto
+  if (!line) return;
+  if (e?.stage || e?.place) announcePlayer(line, v, e);
+  else if (emptied) banner(line, 'drained', 'Mazzo finito!', 'Da ora non si pesca più', lastDraw(e) + 260);
+}
+function announcePlayer(line, v, e) {
   const mine = e.p === v.me;
   const who = mine ? 'Hai' : `${v.players[e.p].name} ha`;
   const [title, text] = e.place ? [`${who} finito tutto!`, `${ORD[e.place]} posto`]
     : e.stage === 'up' ? [`${who} finito la mano!`, 'Ora gioca le carte scoperte']
       : [`${who} finito ${e.from === 'up' ? 'le scoperte' : 'la mano'}!`, 'Ora gioca le coperte, alla cieca'];
-  const banner = document.getElementById('banner');
-  const at = root.querySelector('.news').getBoundingClientRect();
-  banner.style.top = `${at.top + at.height / 2}px`;
-  banner.replaceChildren(h('span.trio', { class: e.stage === 'down' ? 'blind' : '', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
-    h('span', {}, h('b', {}, title), h('span', {}, mine && !e.place ? text.replace('gioca', 'giochi') : text)));
-  banner.classList.remove('show');
-  void banner.offsetWidth; // riparte anche se l'avviso precedente è ancora visibile
-  banner.classList.add('show');
+  banner(line, e.stage === 'down' ? 'blind' : '', title, mine && !e.place ? text.replace('gioca', 'giochi') : text);
+}
+function banner(line, cards, title, text, wait = 420) {
+  const box = document.getElementById('banner');
+  const at = line.getBoundingClientRect();
+  box.style.top = `${at.top + at.height / 2}px`;
+  box.style.setProperty('--wait', `${wait}ms`);
+  box.replaceChildren(h('span.trio', { class: cards, 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
+    h('span', {}, h('b', {}, title), h('span', {}, text)));
+  box.classList.remove('show');
+  void box.offsetWidth; // riparte anche se l'avviso precedente è ancora visibile
+  box.classList.add('show');
   clearTimeout(bannerTimer);
-  bannerTimer = setTimeout(hideBanner, 2900);
+  bannerTimer = setTimeout(hideBanner, wait + 2480);
 }
 export function hideBanner() { document.getElementById('banner').classList.remove('show'); }
 
@@ -343,6 +352,7 @@ export function renderTable(root, state, act) {
   const last = v.log[v.log.length - 1];
   const event = last && last.n > shownSeq ? last : null;
   const dealing = arrived && !shownView && v.phase === 'swap' && !v.swapped && v.seq === 0;
+  const emptied = arrived && before && shownView?.id === v.id && shownView.deck > 0 && !v.deck && v.phase === 'play';
   const playing = (x) => x?.phase === 'play' && x.turn === x.me;
   const starting = arrived && playing(v) && !playing(shownView);
   if (arrived) { shownView = v; shownSeq = last ? last.n : shownSeq; }
@@ -358,9 +368,10 @@ export function renderTable(root, state, act) {
     board(v, state, act),
     (state.guide && guideTip(v)) || h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Scegli le tue carte scoperte' : news(v)), mine));
   hand.scrollLeft = handScroll;
-  if (arrived && event) { announce(root, v, event); playSound(event); }
+  if (arrived && (event || emptied)) announce(root, v, event, emptied);
+  if (arrived && event) playSound(event);
   if (dealing) dealTable(root, card);
-  else if (arrived) animateTable(root, before, v, event, card);
+  else if (arrived) animateTable(root, before, v, event, card, emptied);
   else moveSelection(root, before);
 }
 

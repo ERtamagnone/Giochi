@@ -347,6 +347,8 @@ dialog p + p { margin-top: 10px; }
 .ring { position: absolute; width: 120px; height: 120px; border-radius: 50%; border: 8px solid; opacity: 0; }
 .ring.fire { border-color: #ff8a1f; box-shadow: 0 0 34px #ff5a1f; }
 .ring.wave { border-color: #9b84ff; box-shadow: 0 0 34px #6d50ff; }
+/* Mazzo finito */
+.ring.dry { border-color: #f4b73b; box-shadow: 0 0 34px #c98a12; }
 /* Seconda onda del 2 e freccia che si riavvolge */
 .ring.thin { border-width: 3px; }
 .mark { position: absolute; width: 110px; height: 110px; opacity: 0; color: #e4dcff; filter: drop-shadow(0 0 12px #7f6bff); }
@@ -375,7 +377,7 @@ dialog p + p { margin-top: 10px; }
 #banner b, #banner b + span { display: block; }
 #banner b { font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
 #banner b + span { font-size: 14px; }
-#banner.show { animation: banner 2400ms 420ms both; }
+#banner.show { animation: banner 2400ms var(--wait, 420ms) both; }
 @keyframes banner {
   0% { opacity: 0; transform: translate(-50%, -20%) scale(.95); animation-timing-function: var(--ease-out); }
   12%, 90% { opacity: 1; transform: translate(-50%, -50%); }
@@ -388,6 +390,14 @@ dialog p + p { margin-top: 10px; }
 #banner.show .trio i:nth-child(1) { animation-delay: 560ms; --turn: -12deg; }
 #banner.show .trio i:nth-child(2) { animation-delay: 630ms; --turn: 0deg; }
 #banner.show .trio i:nth-child(3) { animation-delay: 700ms; --turn: 12deg; }
+/* Mazzo finito: le ultime carte volano via e resta il posto vuoto. */
+.trio.drained { position: relative; width: 30px; height: 41px; margin: 4px 2px; padding: 0; border: 2px dashed #a2977e; border-radius: 6px; }
+.trio.drained i { position: absolute; inset: 1px; width: auto; height: auto; margin: 0; opacity: 0; background: repeating-linear-gradient(45deg, #a62a1a 0 3px, #c4321f 3px 6px); }
+#banner.show .trio.drained i { animation: drain 460ms cubic-bezier(.77, 0, .175, 1) both; }
+#banner.show .trio.drained i:nth-child(3) { animation-delay: calc(var(--wait) + 420ms); --turn: -16deg; }
+#banner.show .trio.drained i:nth-child(2) { animation-delay: calc(var(--wait) + 580ms); --turn: 12deg; }
+#banner.show .trio.drained i:nth-child(1) { animation-delay: calc(var(--wait) + 740ms); --turn: -8deg; }
+@keyframes drain { from { opacity: 1; } 55% { opacity: 1; } to { transform: translateY(-46px) rotate(var(--turn)); opacity: 0; } }
 @keyframes deal { from { transform: translateY(14px); opacity: 0; } to { transform: rotate(var(--turn)); opacity: 1; } }
 #toast {
   position: fixed; top: calc(var(--top) + 50px); left: 50%; transform: translate(-50%, -12px); opacity: 0; pointer-events: none; z-index: 6;
