@@ -214,7 +214,7 @@ export const PLACES = (() => {
   return out;
 })();
 
-/** Famiglia della casella, per il colore del neon. */
+/** Famiglia della casella, per il colore del sigillo. */
 export function kindOf(c, i) {
   if (i === 0) return 'start';
   if (i === LAST) return 'dragon';

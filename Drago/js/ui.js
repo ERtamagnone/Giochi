@@ -17,7 +17,7 @@ const pic = (p, cls = '') => { const src = photo(p.pawn, p.color); return src ? 
 export function renderHome(root, { code, install, sound, act }) {
   root.className = 'home';
   root.replaceChildren(
-    h('header', {}, h('h1.neon', {}, 'DRAGO'), h('p', {}, 'Tira, avanza, bevi. Chi arriva in cima diventa il drago.')),
+    h('header', {}, h('h1.title', {}, 'Drago'), h('p', {}, 'Tira, avanza, bevi. Chi arriva in cima diventa il drago.')),
     h('div.grow'),
     h('nav.stack', {},
       code && button(`Entra nella stanza ${code}`, 'main', () => act.join(code)),
@@ -139,7 +139,7 @@ function chips(box, { view }, act) {
 export function dockText(root, text, color) {
   const box = root.querySelector('.dock');
   if (!box) return;
-  box.style.setProperty('--c', color || '#7f8aa8');
+  box.style.setProperty('--c', color || '#8c5a33');
   box.replaceChildren(h('p.moving', {}, text));
 }
 
@@ -229,7 +229,7 @@ export function renderEnd(root, state, act) {
   const prizes = awards(g.players);
   const rows = g.players.map((p, i) => ({ ...p, i })).filter((p) => !p.out).sort((a, b) => b.pos - a.pos || b.sips - a.sips);
   root.className = 'end';
-  root.replaceChildren(h('header', { style: { '--c': hex(w.color) } }, h('p', {}, w.name), h('h1.neon', {}, 'SEI UN DRAGO')), h('div.grow'),
+  root.replaceChildren(h('header', { style: { '--c': hex(w.color) } }, h('p', {}, w.name), h('h1.title', {}, 'Sei un drago!')), h('div.grow'),
     h('div.sheet', {},
       prizes.length > 0 && h('ul.prizes', {}, prizes.map((a) => h('li', { style: { '--c': hex(g.players[a.p].color) } }, pic(g.players[a.p]), h('div', {}, h('strong', {}, a.title), h('span', {}, `${g.players[a.p].name}: ${a.why}`))))),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Giocatore'), h('th', {}, 'Casella'), h('th', {}, 'Sorsi'))), h('tbody', {}, rows.map((p) => h('tr', {}, h('td', {}, pic(p), p.name), h('td', {}, p.pos === LAST ? 'Drago' : p.pos || 'Start'), h('td', {}, String(p.sips)))))),

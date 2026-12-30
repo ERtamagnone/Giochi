@@ -8,11 +8,14 @@ import { CLASSIC } from './board.js';
 import { actor } from './engine.js';
 import { hex, PAWNS, COLORS } from './looks.js';
 import { createStage } from './scene.js';
+import { woodCanvas, paperCanvas } from './textures.js';
 import { startScan } from './scan.js';
 import { watchUpdates } from './update.js';
 import { play as sound, isOn, toggle as toggleSound } from './sound.js';
 
 const root = document.getElementById('app');
+// Legno e pergamena dei pannelli: gli stessi della scena.
+for (const [name, canvas] of [['--wood', woodCanvas(256, 2, '#2a160a', '#6b4020', 29)], ['--paper', paperCanvas(256, '#d9b87c', '#f6e8c4', 83)]]) document.documentElement.style.setProperty(name, `url(${canvas.toDataURL('image/jpeg', 0.85)})`);
 const linkBox = document.getElementById('link-status');
 const bannerBox = document.getElementById('banner');
 const timerBox = document.getElementById('timer');
@@ -134,7 +137,7 @@ async function show(s) {
         if (Math.floor((before + n) / 15) > Math.floor(before / 15)) setTimeout(() => toast(`${name(p)}, è ora di un bicchiere d’acqua`, 3800), 2000);
       }
       await stage.drink(e.d);
-    } else if (e.k === 'win') { dockText(root, `${name(e.p)} è un drago!`, color(e.p)); stage.setDie(false, false); stage.setActive(-1); banner('SEI UN DRAGO', name(e.p), color(e.p), 3400); await stage.win(e.p); }
+    } else if (e.k === 'win') { dockText(root, `${name(e.p)} è un drago!`, color(e.p)); stage.setDie(false, false); stage.setActive(-1); banner('Sei un drago!', name(e.p), color(e.p), 3400); await stage.win(e.p); }
   }
 }
 const place = (p, pos) => { if (shown?.[p]) shown[p].pos = pos; };
@@ -428,7 +431,7 @@ async function begin() {
   else if (recent(savedGuest)) join(savedGuest.code, savedGuest.profile);
   else draw();
   // I caratteri servono prima di scrivere le caselle.
-  await Promise.race([Promise.all([document.fonts.load('40px TiltNeon'), document.fonts.load('600 30px Bricolage')]), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
+  await Promise.race([Promise.all([document.fonts.load('700 40px Grenze'), document.fonts.load('700 30px Alegreya')]), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
   stage.setBoard(cells);
   document.body.classList.add('ready');
   if (!store.get('adult')) {

@@ -1,9 +1,9 @@
 // Prima la rete, così tutti hanno la stessa versione; la copia salvata serve se la rete manca o è lenta.
-const CACHE = 'drago-v1'; // uguale a BUILD in js/update.js
+const CACHE = 'drago-v2'; // uguale a BUILD in js/update.js
 const FILES = [
   './', 'style.css', 'js/app.js', 'js/ui.js', 'js/dom.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/engine.js', 'js/board.js', 'js/boards.js', 'js/admin.js', 'js/looks.js',
-  'js/scene.js', 'js/neon.js', 'js/pawns.js', 'js/dice.js', 'js/dragon.js', 'js/sound.js', 'js/scan.js', 'js/update.js',
-  'vendor/three.js', 'vendor/qrcode.js', 'vendor/jsqr.js', 'vendor/bricolage.woff2', 'vendor/tilt-neon.woff2',
+  'js/scene.js', 'js/materials.js', 'js/textures.js', 'js/pawns.js', 'js/dice.js', 'js/dragon.js', 'js/sound.js', 'js/scan.js', 'js/update.js',
+  'vendor/three.js', 'vendor/qrcode.js', 'vendor/jsqr.js', 'vendor/alegreya.woff2', 'vendor/grenze-gotisch.woff2',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png',
 ];
 

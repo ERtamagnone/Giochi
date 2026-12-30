@@ -1,25 +1,28 @@
 // La scena 3D: tabellone, pedine, dado, drago, telecamera e animazioni.
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, ConeGeometry, DirectionalLight, FogExp2, Group, HemisphereLight,
-  LinearFilter, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, NoToneMapping, PerspectiveCamera, Points, PointsMaterial, Quaternion, Raycaster, Scene, SRGBColorSpace,
-  TorusGeometry, Vector2, Vector3, WebGLRenderer,
+  ACESFilmicToneMapping, AdditiveBlending, BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, ConeGeometry, CylinderGeometry, DirectionalLight, Fog, Group, HemisphereLight,
+  InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, Points, PointsMaterial,
+  Quaternion, Raycaster, Scene, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2, Vector3, WebGLRenderer,
 } from '../vendor/three.js';
 import { PLACES, LAST, COLS, ROWS, kindOf } from './board.js';
 import { hex } from './looks.js';
-import { glow, dotTexture, lit, neonTube } from './neon.js';
+import { woodCanvas, stoneCanvas, paperCanvas, texture } from './textures.js';
+import { glow, dotTexture, merge, std, wood, stone, brass, iron, gold } from './materials.js';
 import { makePawn } from './pawns.js';
 import { makeDie, facing, randomAxis } from './dice.js';
 import { makeDragon } from './dragon.js';
 import { play as sound } from './sound.js';
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const TINT = { start: '#ffc53a', dragon: '#39ff9c', rest: '#7f8aa8', move: '#28d9ff', dice: '#9dff3c', me: '#ff3d63', others: '#ffae1f', free: '#f4f1ff' };
+const INK = '#2f1a0c';
+const TINT = { start: '#8f1d14', dragon: '#8f1d14', rest: '#5d5850', move: '#22567f', dice: '#3f6a22', me: '#9c1f1a', others: '#a8640f', free: '#5b3b22' };
 const CELL = 224; // pixel di ogni casella nell'immagine del tabellone
-const BASE = -0.75;
-const heightOf = (i) => 0.1 + i * 0.034;
-const spot = (i) => new Vector3(PLACES[i][0] - (COLS - 1) / 2, heightOf(i), (ROWS - 1) / 2 - PLACES[i][1]);
+const TOWER = 0.72; // altezza della torre del drago
+const spot = (i) => new Vector3(PLACES[i][0] - (COLS - 1) / 2, 0, (ROWS - 1) / 2 - PLACES[i][1]);
+const GOAL = new Vector3(0, 0, 0.66); // davanti alla torre: posto di chi arriva al Drago
 const easeOut = (t) => 1 - (1 - t) ** 3;
 const easeInOut = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+const SOLO = 0.85; // grandezza di una pedina sola sulla casella
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /* ---------- Immagine delle caselle ---------- */
@@ -35,125 +38,161 @@ function wrap(x, text, width) {
   return lines;
 }
 
+let papers, slab;
+/** Sigillo di ceralacca con il numero. */
+function seal(x, cx, cy, r, color, text) {
+  x.save();
+  x.shadowColor = '#2a140699'; x.shadowBlur = 7; x.shadowOffsetY = 3;
+  x.fillStyle = color;
+  x.beginPath();
+  for (let k = 0; k <= 40; k++) { const a = k / 40 * Math.PI * 2, q = r * (1 + 0.045 * Math.sin(a * 5 + cx) + 0.03 * Math.sin(a * 9)); x.lineTo(cx + Math.cos(a) * q, cy + Math.sin(a) * q); }
+  x.fill();
+  x.restore();
+  x.strokeStyle = '#ffffff38'; x.lineWidth = 2.5;
+  x.beginPath(); x.arc(cx, cy, r * 0.78, Math.PI * 0.9, Math.PI * 1.75); x.stroke();
+  x.strokeStyle = '#00000038';
+  x.beginPath(); x.arc(cx, cy, r * 0.78, -0.1, Math.PI * 0.75); x.stroke();
+  x.fillStyle = '#fff3d6'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = `700 ${r * 1.12}px Alegreya, serif`;
+  x.fillText(text, cx, cy + r * 0.08);
+}
+
 function paintCell(x, cell, i, px, py) {
   const kind = kindOf(cell, i);
-  const color = TINT[kind];
-  const big = kind === 'rest' || kind === 'start' || kind === 'dragon';
+  papers ??= [0, 1, 2].map((k) => paperCanvas(CELL, '#b98d4f', '#f3e0b2', 60 + k * 11));
+  slab ??= stoneCanvas(CELL, '#5c5750', '#b5ad9d', 71);
   x.save();
   x.translate(px, py);
-  x.beginPath();
-  x.rect(0, 0, CELL, CELL);
-  x.clip();
-  x.fillStyle = '#0d1020';
-  x.fillRect(0, 0, CELL, CELL);
-  const g = x.createRadialGradient(CELL / 2, CELL / 2, 10, CELL / 2, CELL / 2, CELL * 0.72);
-  g.addColorStop(0, color + '00');
-  g.addColorStop(1, color + (kind === 'rest' ? '22' : '4d'));
-  x.fillStyle = g;
-  x.fillRect(0, 0, CELL, CELL);
-  x.strokeStyle = color;
-  x.shadowColor = color;
-  x.shadowBlur = 16;
-  x.lineWidth = kind === 'rest' ? 2.5 : 5;
-  x.beginPath();
-  x.roundRect(11, 11, CELL - 22, CELL - 22, 20);
-  x.stroke();
-  x.shadowBlur = 0;
-  x.textAlign = 'center';
-  x.textBaseline = 'middle';
-  if (big) {
-    x.fillStyle = kind === 'rest' ? '#c9d0e6' : color;
-    x.shadowColor = color;
-    x.shadowBlur = kind === 'rest' ? 0 : 18;
-    if (kind === 'dragon') { x.font = '60px TiltNeon, sans-serif'; x.fillText('SEI UN', CELL / 2, 80); x.fillText('DRAGO', CELL / 2, 146); } else {
-      x.font = `${kind === 'rest' ? 96 : 66}px TiltNeon, sans-serif`;
-      x.fillText(kind === 'rest' ? i : 'START', CELL / 2, CELL / 2 + 4);
-    }
-  } else {
-    x.fillStyle = color;
-    x.font = '46px TiltNeon, sans-serif';
-    x.fillText(i, CELL / 2, 46);
-    let size = 31, lines;
-    do { x.font = `600 ${size}px Bricolage, sans-serif`; lines = wrap(x, cell.t, CELL - 40); size--; } while (size > 13 && (lines.length * (size + 1) * 1.12 > 134 || lines.some((l) => x.measureText(l).width > CELL - 34)));
-    x.fillStyle = '#fff';
-    const lh = (size + 1) * 1.12;
-    lines.forEach((l, k) => x.fillText(l, CELL / 2, 142 + (k - (lines.length - 1) / 2) * lh));
+  x.beginPath(); x.rect(0, 0, CELL, CELL); x.clip();
+  const flip = i * 7 % 4;
+  x.save(); x.translate(CELL / 2, CELL / 2); x.rotate(flip * Math.PI / 2);
+  x.drawImage(kind === 'rest' ? slab : papers[i % 3], -CELL / 2, -CELL / 2);
+  x.restore();
+  // Bordi scuriti dal tempo
+  const g = x.createRadialGradient(CELL / 2, CELL / 2, CELL * 0.34, CELL / 2, CELL / 2, CELL * 0.74);
+  g.addColorStop(0, '#5a2f0a00'); g.addColorStop(1, kind === 'rest' ? '#1c1814b0' : '#5a2c08b8');
+  x.fillStyle = g; x.fillRect(0, 0, CELL, CELL);
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  if (kind === 'rest') {
+    x.strokeStyle = '#2a2622'; x.lineWidth = 3; x.beginPath(); x.roundRect(20, 20, CELL - 40, CELL - 40, 14); x.stroke();
+    x.strokeStyle = '#ffffff30'; x.lineWidth = 2; x.beginPath(); x.roundRect(22.5, 23, CELL - 40, CELL - 40, 14); x.stroke();
+    x.font = '700 122px Grenze, serif';
+    x.fillStyle = '#ffffff66'; x.fillText(i, CELL / 2, CELL / 2 + 8);
+    x.fillStyle = '#2b2621'; x.fillText(i, CELL / 2 - 1.5, CELL / 2 + 5);
+  } else if (kind === 'start') {
+    x.fillStyle = TINT.start; x.font = '700 88px Grenze, serif'; x.fillText('Start', CELL / 2, CELL / 2 - 6);
+    x.strokeStyle = TINT.start; x.lineWidth = 6; x.lineCap = x.lineJoin = 'round';
+    x.beginPath(); x.moveTo(62, 164); x.lineTo(158, 164); x.moveTo(138, 146); x.lineTo(160, 164); x.lineTo(138, 182); x.stroke();
+  } else if (kind !== 'dragon') {
+    x.strokeStyle = TINT[kind] + 'cc'; x.lineWidth = 3.5; x.beginPath(); x.roundRect(12, 12, CELL - 24, CELL - 24, 10); x.stroke();
+    x.lineWidth = 1.2; x.beginPath(); x.roundRect(19, 19, CELL - 38, CELL - 38, 6); x.stroke();
+    let size = 36, lines;
+    do { x.font = `700 ${size}px Alegreya, serif`; lines = wrap(x, cell.t, CELL - 48); size--; } while (size > 14 && (lines.length * (size + 1) * 0.98 > 126 || lines.some((l) => x.measureText(l).width > CELL - 42)));
+    x.fillStyle = INK;
+    const lh = (size + 1) * 0.98;
+    lines.forEach((l, k) => x.fillText(l, CELL / 2, 143 + (k - (lines.length - 1) / 2) * lh));
+    seal(x, CELL / 2, 46, 31, TINT[kind], i);
   }
   x.restore();
 }
 
-/** Piano delle caselle e colonnine sotto, ciascuno in una sola forma per disegnarli in un colpo. */
+/** Piano delle caselle in una sola forma, e muretti che separano i giri della spirale come nel tabellone di carta. */
 function buildBoard() {
-  const S = 0.485, top = { p: [], u: [], x: [] }, side = { p: [], c: [], x: [] };
+  const S = 0.478, p = [], u = [], n = [], x = [];
   for (let i = 0; i <= LAST; i++) {
-    const { x, y, z } = spot(i);
-    const [cx, cy] = [i % COLS, Math.floor(i / COLS)];
-    const k = i * 4;
-    top.p.push(x - S, y, z + S, x + S, y, z + S, x + S, y, z - S, x - S, y, z - S);
+    const { x: cx0, z } = spot(i);
+    const [cx, cy] = [i % COLS, Math.floor(i / COLS)], k = i * 4;
+    p.push(cx0 - S, 0, z + S, cx0 + S, 0, z + S, cx0 + S, 0, z - S, cx0 - S, 0, z - S);
     const [u0, u1, v0, v1] = [cx / COLS, (cx + 1) / COLS, 1 - (cy + 1) / ROWS, 1 - cy / ROWS];
-    top.u.push(u0, v0, u1, v0, u1, v1, u0, v1);
-    top.x.push(k, k + 1, k + 2, k, k + 2, k + 3);
-    for (const [ax, az, bx, bz] of [[-1, 1, 1, 1], [1, 1, 1, -1], [1, -1, -1, -1], [-1, -1, -1, 1]]) {
-      const n = side.p.length / 3;
-      const low = Math.max(BASE, y - 0.95);
-      side.p.push(x + ax * S, low, z + az * S, x + bx * S, low, z + bz * S, x + bx * S, y, z + bz * S, x + ax * S, y, z + az * S);
-      side.x.push(n, n + 1, n + 2, n, n + 2, n + 3);
-    }
+    u.push(u0, v0, u1, v0, u1, v1, u0, v1);
+    n.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    x.push(k, k + 1, k + 2, k, k + 2, k + 3);
   }
-  const make = (d) => {
-    const g = new BufferGeometry();
-    g.setAttribute('position', new BufferAttribute(new Float32Array(d.p), 3));
-    if (d.u) g.setAttribute('uv', new BufferAttribute(new Float32Array(d.u), 2));
-    if (!d.u) g.setAttribute('color', new BufferAttribute(new Float32Array(d.p.length), 3));
-    g.setIndex(d.x);
-    return g;
-  };
-  return { top: make(top), side: make(side) };
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(p), 3));
+  g.setAttribute('uv', new BufferAttribute(new Float32Array(u), 2));
+  g.setAttribute('normal', new BufferAttribute(new Float32Array(n), 3));
+  g.setIndex(x);
+  const number = new Map(PLACES.map((q, i) => [q.join(), i]));
+  const walls = [];
+  PLACES.forEach(([a, b], i) => {
+    for (const [dx, dy] of [[1, 0], [0, 1]]) {
+      const j = number.get([a + dx, b + dy].join());
+      if (j === undefined || Math.abs(i - j) === 1) continue;
+      walls.push([a + dx / 2 - (COLS - 1) / 2, (ROWS - 1) / 2 - b - dy / 2, dx]);
+    }
+  });
+  const block = new InstancedMesh(new BoxGeometry(1.06, 0.15, 0.075), wood(), walls.length);
+  const m = new Matrix4();
+  walls.forEach(([a, b, turned], i) => { m.makeRotationY(turned ? Math.PI / 2 : 0); m.setPosition(a, 0.03, b); block.setMatrixAt(i, m); });
+  block.castShadow = block.receiveShadow = true;
+  return { top: g, walls: block };
+}
+
+/** Riflessi della stanza per vetro e metallo: una taverna in miniatura con finestra, camino e lanterne. */
+function reflections(renderer) {
+  const room = new Scene();
+  room.add(new Mesh(new SphereGeometry(10, 24, 16), new MeshBasicMaterial({ color: '#2a170b', side: BackSide })));
+  const panel = (w, h, color, k, x, y, z) => { const m = new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ color: new Color(color).multiplyScalar(k) })); m.position.set(x, y, z); m.lookAt(0, 0, 0); room.add(m); };
+  panel(3, 4, '#ffe2b0', 7, -6, 4, 4); panel(4, 2.4, '#ff8c3a', 5, 7, 0.5, -2); panel(2, 2, '#ffd9a0', 8, 2, 8, 2); panel(1.2, 3, '#cfe0ff', 3, 4, 3, 7); panel(8, 3, '#5a3418', 1.2, 0, -5, 0);
+  const gen = new PMREMGenerator(renderer);
+  const map = gen.fromScene(room, 0.03).texture;
+  gen.dispose();
+  return map;
 }
 
 /* ---------- Scena ---------- */
 
 export function createStage(canvas) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.toneMapping = NoToneMapping;
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
   let ratio = Math.min(devicePixelRatio || 1, 2);
   const scene = new Scene();
-  scene.background = new Color('#07080f');
-  scene.fog = new FogExp2('#07080f', 0.022);
+  scene.background = new Color('#160c06');
+  scene.fog = new Fog('#1d1008', 22, 60);
+  scene.environment = reflections(renderer);
+  scene.environmentIntensity = 0.55;
   const camera = new PerspectiveCamera(42, 1, 0.1, 90);
   scene.add(camera);
-  scene.add(new HemisphereLight('#dfe8ff', '#3a1830', 2.1));
-  const sun = new DirectionalLight('#fff', 1.8);
-  sun.position.set(3, 8, 5);
+  scene.add(new HemisphereLight('#ffe3bd', '#4a2a16', 1.15));
+  const sun = new DirectionalLight('#ffdcab', 2.5);
+  sun.position.set(-5.5, 9, 5);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1536, 1536);
+  Object.assign(sun.shadow.camera, { left: -7.5, right: 7.5, top: 7, bottom: -7, near: 1, far: 24 });
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 3;
   scene.add(sun);
 
-  // Bancone lucido e luci del locale.
-  const paint = (size, fn) => { const c = document.createElement('canvas'); c.width = c.height = size; fn(c.getContext('2d'), size); const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; return t; };
-  const floor = new Mesh(new CircleGeometry(26, 48), new MeshBasicMaterial({ map: paint(512, (x, s) => {
-    x.fillStyle = '#07080f'; x.fillRect(0, 0, s, s);
-    for (const [cx, cy, r, c] of [[0.5, 0.5, 0.3, '#ff2f5b3a'], [0.36, 0.6, 0.24, '#28d9ff22'], [0.64, 0.4, 0.24, '#39ff9c1e'], [0.6, 0.64, 0.2, '#ffae1f1e']]) {
-      const g = x.createRadialGradient(cx * s, cy * s, 0, cx * s, cy * s, r * s);
-      g.addColorStop(0, c); g.addColorStop(1, c.slice(0, 7) + '00');
-      x.fillStyle = g; x.fillRect(0, 0, s, s);
-    }
-  }) }));
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = BASE - 0.02;
-  scene.add(floor);
-  const room = new Group();
-  const lights = ['#ff2f5b', '#28d9ff', '#ffae1f', '#39ff9c', '#ff7424'];
-  for (let i = 0; i < 46; i++) {
-    const a = i * 2.39996, r = 13 + (i * 7 % 11);
-    const s = glow(lights[i % 5], 0.7 + (i * 5 % 7) * 0.32, 0.2 + (i % 4) * 0.06);
-    s.position.set(Math.cos(a) * r, 0.4 + (i * 11 % 17) * 0.55, Math.sin(a) * r);
-    room.add(s);
-  }
-  scene.add(room);
-  // Cornice al neon attorno al tabellone.
-  const [hw, hd, y0] = [COLS / 2 + 0.28, ROWS / 2 + 0.28, BASE + 0.06];
-  for (const [a, b, c] of [[[-hw, y0, hd], [hw, y0, hd], '#ff2f5b'], [[hw, y0, hd], [hw, y0, -hd], '#28d9ff'], [[hw, y0, -hd], [-hw, y0, -hd], '#ff2f5b'], [[-hw, y0, -hd], [-hw, y0, hd], '#28d9ff']]) scene.add(neonTube([a, b], c, 0.035, 1));
+  // Tavolo di assi
+  const planks = texture(woodCanvas(512, 4, '#2a160a', '#75471f', 3), 7, 7);
+  const desk = new Mesh(new PlaneGeometry(60, 60), new MeshStandardMaterial({ map: planks, bumpMap: planks, bumpScale: 3, roughness: 0.68 }));
+  desk.rotation.x = -Math.PI / 2;
+  desk.rotation.z = 0.12;
+  desk.position.y = -0.34;
+  desk.receiveShadow = true;
+  scene.add(desk);
 
-  const { top, side } = buildBoard();
+  // Parete della taverna, volutamente sfocata: travi, scaffali e lanterne disegnati piccoli e ingranditi.
+  const wall = document.createElement('canvas');
+  wall.width = 256; wall.height = 48;
+  const wx = wall.getContext('2d');
+  wx.fillStyle = '#4a2c16'; wx.fillRect(0, 0, 256, 48);
+  for (let i = 0; i < 16; i++) { wx.fillStyle = '#2a170b'; wx.fillRect(i * 16, 0, 3, 48); }
+  wx.fillStyle = '#1c0f07'; wx.fillRect(0, 34, 256, 2);
+  for (let i = 0; i < 60; i++) { wx.fillStyle = ['#4f3a1b', '#1d3a26', '#5a2115', '#3d2a4a', '#6b5328'][i % 5]; wx.fillRect((i * 37) % 256, 29 + i % 3, 2, 5 - i % 3); }
+  for (let i = 0; i < 8; i++) { const cx = 16 + i * 32, cy = 19 + (i % 2) * 5; const g = wx.createRadialGradient(cx, cy, 0, cx, cy, 15); g.addColorStop(0, '#ffc266'); g.addColorStop(0.16, '#e98a2c'); g.addColorStop(0.5, '#7a3d1266'); g.addColorStop(1, '#7a3d1200'); wx.fillStyle = g; wx.fillRect(cx - 16, 0, 32, 48); }
+  const back = new Mesh(new CylinderGeometry(24, 24, 13, 48, 1, true), new MeshBasicMaterial({ map: texture(wall, 1, 1), side: BackSide, fog: false }));
+  back.position.y = 4.6;
+  scene.add(back);
+
+  // Tabellone: cassa di legno con angoli di ferro
+  const { top, walls } = buildBoard();
   const atlas = document.createElement('canvas');
   atlas.width = COLS * CELL;
   atlas.height = ROWS * CELL;
@@ -162,14 +201,79 @@ export function createStage(canvas) {
   atlasMap.minFilter = LinearMipmapLinearFilter;
   atlasMap.magFilter = LinearFilter;
   atlasMap.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const table = new Group();
-  table.add(new Mesh(top, new MeshBasicMaterial({ map: atlasMap })), new Mesh(side, new MeshBasicMaterial({ vertexColors: true })));
-  scene.add(table);
+  const fixed = new Group(); // tutto ciò che non si muove mai
+  const box = (w, h, d, mat, x, y, z) => { const m = new Mesh(new BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; fixed.add(m); return m; };
+  const tops = new Mesh(top, new MeshStandardMaterial({ map: atlasMap, roughness: 0.88 }));
+  tops.receiveShadow = true;
+  scene.add(tops, walls);
+  const [W, D] = [COLS / 2, ROWS / 2];
+  const dark = new MeshStandardMaterial({ color: '#1d0f07', roughness: 0.9 });
+  box(COLS + 0.1, 0.3, ROWS + 0.1, dark, 0, -0.17, 0);
+  for (const s of [-1, 1]) {
+    box(COLS + 0.76, 0.46, 0.36, wood(), 0, -0.1, s * (D + 0.2));
+    box(ROWS + 0.76, 0.46, 0.36, wood(), s * (W + 0.2), -0.1, 0).rotation.y = Math.PI / 2;
+    for (const t of [-1, 1]) {
+      box(0.62, 0.5, 0.62, iron(), s * (W + 0.14), -0.1, t * (D + 0.14));
+      const stud = new Mesh(new SphereGeometry(0.1, 16, 12), brass());
+      stud.position.set(s * (W + 0.16), 0.15, t * (D + 0.16));
+      fixed.add(stud);
+    }
+  }
+
+  // Torre del drago con il tesoro ai piedi
+  const home = spot(LAST);
+  const tower = new Group();
+  tower.position.copy(home);
+  const part = (geo, mat, y) => { const m = new Mesh(geo, mat); m.position.y = y; m.castShadow = m.receiveShadow = true; tower.add(m); return m; };
+  part(new CylinderGeometry(0.4, 0.46, TOWER, 28), stone(), TOWER / 2);
+  part(new CylinderGeometry(0.46, 0.41, 0.1, 28), stone(), TOWER - 0.03);
+  const sign = document.createElement('canvas');
+  sign.width = 512; sign.height = 176;
+  const sx = sign.getContext('2d');
+  sx.drawImage(woodCanvas(256, 0, '#3a1f0e', '#8a5a30', 23), 0, 0, 512, 176);
+  sx.strokeStyle = '#1b0d05'; sx.lineWidth = 12; sx.strokeRect(6, 6, 500, 164);
+  const signMap = new CanvasTexture(sign);
+  signMap.colorSpace = SRGBColorSpace;
+  const writeSign = () => { sx.textAlign = 'center'; sx.textBaseline = 'middle'; sx.font = '700 92px Grenze, serif'; sx.fillStyle = '#1b0d05'; sx.fillText('Sei un drago', 256, 94); sx.fillStyle = '#ffd27a'; sx.fillText('Sei un drago', 255, 90); signMap.needsUpdate = true; };
+  const plaque = new Mesh(new BoxGeometry(0.74, 0.25, 0.04), [0, 0, 0, 0, 1, 0].map((f) => (f ? new MeshStandardMaterial({ map: signMap, roughness: 0.7 }) : wood())));
+  plaque.position.set(0, 0.17, 0.47);
+  plaque.rotation.x = -0.12;
+  tower.add(plaque);
+  const coins = new InstancedMesh(new CylinderGeometry(0.05, 0.05, 0.014, 14), gold(), 150);
+  const [cm, cq, cs] = [new Matrix4(), new Quaternion(), new Vector3(1, 1, 1)];
+  for (let i = 0; i < 150; i++) {
+    const a = i * 2.39996, ring = i < 96, r = 0.36 + (i % 9) * 0.016;
+    const v = ring ? new Vector3(Math.cos(a) * r, 0.012 + (i % 6) * 0.013 * (0.52 - r) * 8, Math.sin(a) * r) : new Vector3(3.5 + Math.cos(i * 2.4) * Math.sqrt(i - 95) * 0.085, -0.33 + Math.max(0, 5 - Math.sqrt(i - 95)) * 0.018, D + 1.15 + Math.sin(i * 2.4) * Math.sqrt(i - 95) * 0.07).sub(home);
+    if (ring && Math.abs(v.x) < 0.4 && v.z > 0.3) v.y = -0.5;
+    cq.setFromAxisAngle(new Vector3(Math.cos(i), 0, Math.sin(i)), (i % 5) * 0.12);
+    coins.setMatrixAt(i, cm.compose(v, cq, cs));
+  }
+  coins.receiveShadow = true;
+  tower.add(coins);
+  scene.add(tower);
+
+  // Candele e bevande intorno al tabellone
+  const flames = [];
+  const wax = std('#f1e2bd', 0.55, 0, { emissive: '#c9702a', emissiveIntensity: 0.28 });
+  for (const [x, z, high] of [[-W - 1.15, -D - 0.2, 1.1], [-W - 1.6, -D + 0.5, 0.7], [W + 1.2, -D - 0.1, 0.95], [W + 1.05, D - 1.2, 0.6], [-W - 1.1, D - 0.6, 0.8]]) {
+    const c = new Group();
+    const body = new Mesh(new CylinderGeometry(0.17, 0.19, high, 22), wax); body.position.y = high / 2; body.castShadow = true;
+    const dish = new Mesh(new CylinderGeometry(0.36, 0.28, 0.06, 28), brass()); dish.position.y = 0.03; dish.receiveShadow = true;
+    const flame = new Mesh(new SphereGeometry(0.06, 14, 12), new MeshBasicMaterial({ color: '#ffe9a8', toneMapped: false })); flame.scale.y = 2.1; flame.position.y = high + 0.15;
+    const aura = glow('#ff9a3c', 1.9, 0.5); aura.position.y = high + 0.16;
+    c.add(body, dish);
+    c.position.set(x, -0.34, z);
+    fixed.add(c);
+    for (const o of [flame, aura]) { o.position.x = x; o.position.z = z; o.position.y -= 0.34; scene.add(o); }
+    flames.push({ flame, aura, seed: x * 3 + z });
+  }
+  const lamps = [[-W - 1, 1.3, -D], [W + 1, 1.2, -D + 1]].map(([x, y, z]) => { const l = new PointLight('#ff9440', 16, 11, 1.8); l.position.set(x, y, z); scene.add(l); return l; });
+  for (const [kind, color, x, z, s, turn] of [[0, 1, W + 1.5, 1.2, 1.7, -0.6], [2, 0, -W - 1.75, -0.6, 1.9, 0.5], [6, 11, W + 1.9, -D - 1.2, 2.4, -0.5], [6, 11, -W - 2.6, -D - 1.5, 2.6, 0.4], [1, 0, -W - 1.45, 1.6, 1.6, 0]]) { const m = makePawn(kind, color); m.scale.setScalar(s); m.position.set(x, -0.34, z); m.rotation.y = turn; fixed.add(m); }
+  scene.add(merge(fixed));
   let painted = [];
   function setBoard(cells) {
     const x = atlas.getContext('2d');
-    const colors = side.attributes.color;
-    const hot = new Color(), dark = new Color();
+    if (!painted.length) writeSign();
     let changed = false;
     for (let i = 0; i <= LAST; i++) {
       const key = JSON.stringify(cells[i]);
@@ -177,16 +281,12 @@ export function createStage(canvas) {
       painted[i] = key;
       changed = true;
       paintCell(x, cells[i], i, (i % COLS) * CELL, Math.floor(i / COLS) * CELL);
-      hot.set(TINT[kindOf(cells[i], i)]).multiplyScalar(0.2);
-      dark.copy(hot).multiplyScalar(0.02);
-      for (let f = 0; f < 4; f++) for (let v = 0; v < 4; v++) { const c = v < 2 ? dark : hot; colors.setXYZ(i * 16 + f * 4 + v, c.r, c.g, c.b); }
     }
-    if (changed) { atlasMap.needsUpdate = colors.needsUpdate = true; poke(); }
+    if (changed) { atlasMap.needsUpdate = true; poke(); }
   }
 
   const dragon = makeDragon();
-  dragon.position.copy(spot(LAST));
-  dragon.scale.setScalar(1.05);
+  dragon.position.copy(home).setY(TOWER + 0.02);
   scene.add(dragon);
 
   /* ---------- Scintille: gocce, coriandoli e fuoco ---------- */
@@ -229,10 +329,10 @@ export function createStage(canvas) {
   /* ---------- Pedine ---------- */
   let pawns = []; // { root, model, pos, kind, color, out }
   const arrow = new Group();
-  const cone = new Mesh(new ConeGeometry(0.13, 0.24, 4), lit('#fff'));
+  const cone = new Mesh(new ConeGeometry(0.12, 0.26, 24), std('#fff', 0.3, 0, { emissiveIntensity: 0.45 }));
   cone.rotation.x = Math.PI;
-  arrow.add(cone, glow('#ffffff', 0.9, 0.35));
-  const halo = new Mesh(new TorusGeometry(0.43, 0.02, 8, 48), lit('#fff'));
+  arrow.add(cone);
+  const halo = new Mesh(new TorusGeometry(0.45, 0.022, 8, 56), new MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.9 }));
   halo.rotation.x = Math.PI / 2;
   arrow.visible = halo.visible = false;
   scene.add(arrow, halo);
@@ -244,14 +344,14 @@ export function createStage(canvas) {
     pawns.forEach((p, i) => { if (!p.out) by.set(p.pos, [...(by.get(p.pos) || []), i]); });
     for (const [cell, list] of by) {
       const n = list.length;
-      const size = n === 1 ? 0.8 : n <= 3 ? 0.62 : n <= 6 ? 0.5 : 0.42;
+      const size = n === 1 ? 0.802 : n <= 3 ? 0.62 : n <= 6 ? 0.5 : 0.42;
       const r = n === 1 ? 0 : n <= 3 ? 0.23 : n <= 6 ? 0.29 : 0.33;
       list.forEach((i, k) => {
         const a = k / n * Math.PI * 2 + 0.5;
         const p = pawns[i];
         p.home = spot(cell).add(new Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
-        if (cell === LAST) p.home.add(new Vector3(0.1, 0, 0.62));
-        p.size = size;
+        if (cell === LAST) p.home.add(GOAL);
+        p.size = size * 1.06;
       });
     }
   }
@@ -278,9 +378,7 @@ export function createStage(canvas) {
         if (p) scene.remove(p.root);
         const root = new Group();
         const model = makePawn(pl.pawn, pl.color);
-        const light = glow(hex(pl.color), 1.9, 0.32);
-        light.position.y = 0.2;
-        root.add(model, light);
+        root.add(model);
         scene.add(root);
         p = pawns[i] = { root, model, kind: pl.pawn, color: pl.color };
       }
@@ -292,7 +390,7 @@ export function createStage(canvas) {
   function setActive(i) {
     active = i;
     arrow.visible = halo.visible = i >= 0 && !!pawns[i];
-    if (arrow.visible) { const c = hex(pawns[i].color); cone.material.color.set(c); halo.material.color.set(c); }
+    if (arrow.visible) { const c = hex(pawns[i].color); cone.material.color.set(c); cone.material.emissive.set(c); }
     poke();
   }
 
@@ -345,17 +443,17 @@ export function createStage(canvas) {
     for (const [k, cell] of path.entries()) {
       a.copy(at);
       b.copy(spot(cell));
-      if (cell === LAST) b.add(new Vector3(0.1, 0, 0.62));
+      if (cell === LAST) b.add(GOAL);
       await tween(270, (t) => {
         p.root.position.lerpVectors(a, b, easeInOut(t));
         p.root.position.y += Math.sin(t * Math.PI) * 0.55;
-        const s = k === 0 ? s0 + (0.8 - s0) * t : 0.8;
+        const s = k === 0 ? s0 + (SOLO - s0) * t : SOLO;
         const squash = t > 0.88 ? 1 - (t - 0.88) * 1.4 : 1;
         p.root.scale.set(s / Math.sqrt(squash), s * squash, s / Math.sqrt(squash));
       });
       sound('hop', 0, 1 + k * 0.06);
       at = b.clone();
-      p.root.scale.setScalar(0.8);
+      p.root.scale.setScalar(SOLO);
     }
     p.pos = path.at(-1) ?? from;
     p.busy = false;
@@ -376,7 +474,7 @@ export function createStage(canvas) {
       p.root.position.lerpVectors(a, b, e);
       p.root.position.y += Math.sin(e * Math.PI) * high;
       p.root.rotation.y = e * Math.PI * 4;
-      p.root.scale.setScalar(s0 + (0.8 - s0) * e);
+      p.root.scale.setScalar(s0 + (SOLO - s0) * e);
       if (!calm.matches && Math.random() < 0.6) spark(p.root.position, [0, 0.2, 0], hex(p.color), 0.6, 0.5);
     });
     p.root.rotation.y = 0;
@@ -408,21 +506,21 @@ export function createStage(canvas) {
     await tween(2600, (t) => {
       rage = Math.sin(Math.min(1, t * 1.15) * Math.PI) ** 0.5 || 0;
       if (calm.matches || t < 0.12 || t > 0.86) return;
-      dragon.head.localToWorld(mouth.set(0, -0.04, 0.5));
+      dragon.head.localToWorld(mouth.set(0, -0.09, 0.5));
       dir.set(0, 0.1, 1).transformDirection(dragon.head.matrixWorld);
       for (let k = 0; k < 7; k++) {
         const s = 2.6 + Math.random() * 1.8;
-        spark(mouth, [dir.x * s + (Math.random() - 0.5) * 0.9, dir.y * s + Math.random() * 0.9, dir.z * s + (Math.random() - 0.5) * 0.9], ['#ffc53a', '#ff7424', '#ff2f5b', '#fff2c4'][k % 4], 0.7 + Math.random() * 0.4, -0.3);
+        spark(mouth, [dir.x * s + (Math.random() - 0.5) * 0.9, dir.y * s + Math.random() * 0.9, dir.z * s + (Math.random() - 0.5) * 0.9], ['#ffc64a', '#ff7a1c', '#ff3d12', '#fff0c0'][k % 4], 0.7 + Math.random() * 0.4, -0.3);
       }
     });
     rage = 0;
-    if (p) for (let k = 0; k < 4; k++) { burst(p.root.position.clone().setY(p.root.position.y + 0.6 + k * 0.3), k % 2 ? '#ffc53a' : hex(p.color), 30, 3.2); await wait(220); }
+    if (p) for (let k = 0; k < 4; k++) { burst(p.root.position.clone().setY(p.root.position.y + 0.6 + k * 0.3), k % 2 ? '#ffc64a' : hex(p.color), 30, 3.2); await wait(220); }
     sound('win');
   }
 
   /* ---------- Telecamera ---------- */
   const goal = { mode: 'home', yaw: 0, pitch: 0.9, zoom: 1, target: new Vector3(), dist: 9 };
-  const cam = { yaw: 0, pitch: 0.5, dist: 11, target: new Vector3(0, 2, 0) };
+  const cam = { yaw: 0, pitch: 0.5, dist: 11, target: new Vector3(-1, 1.6, 0) };
   const inset = { top: 0, bottom: 0 };
   let [w, h] = [1, 1];
   let followed = -1;
@@ -441,11 +539,11 @@ export function createStage(canvas) {
     const half = Math.tan(camera.fov * Math.PI / 360);
     const fit = (width, height) => Math.max(width * h / (2 * half * w), height * h / (2 * half * free));
     if (goal.mode === 'home') {
-      goal.target.set(0, 3.75, 0); goal.dist = fit(4.5, 4.7); goal.pitch = 0.12; goal.yaw = calm.matches ? 0 : Math.sin(time * 0.25) * 0.45;
+      goal.target.set(home.x, 1.85, home.z); goal.dist = fit(3.9, 3.1); goal.pitch = 0.2; goal.yaw = calm.matches ? 0 : Math.sin(time * 0.25) * 0.45;
     } else if (goal.mode === 'end') {
-      goal.target.set(0, 3.8, 0); goal.dist = fit(4.4, 4.2); goal.pitch = 0.16; goal.yaw = calm.matches ? 0 : Math.sin(time * 0.2) * 0.35;
+      goal.target.set(home.x, 1.75, home.z); goal.dist = fit(3.9, 3.2); goal.pitch = 0.24; goal.yaw = calm.matches ? 0 : Math.sin(time * 0.2) * 0.35;
     } else if (goal.mode === 'top') {
-      goal.target.set(0, 0.8, 0.1); goal.dist = fit(COLS + 0.9, ROWS + 1.4) * goal.zoom;
+      goal.target.set(0, 0, 0.1); goal.dist = fit(COLS + 0.9, ROWS + 1.4) * goal.zoom;
     } else {
       const p = pawns[followed];
       goal.dist = fit(3.7, 4.1) * goal.zoom;
@@ -557,11 +655,16 @@ export function createStage(canvas) {
       die.halo.material.opacity = 0.18 + dieSpin * (0.28 + Math.sin(time * 5) * 0.14);
       if (dieReady && !calm.matches) die.position.y = die.base.y + Math.sin(time * 3) * 0.03;
     }
+    for (const f of flames) { const k = calm.matches ? 1 : 1 + Math.sin(time * 9 + f.seed) * 0.08 + Math.sin(time * 17 + f.seed * 2) * 0.05; f.flame.scale.y = 2.1 * k; f.aura.material.opacity = 0.46 * k; }
+    lamps.forEach((l, i) => { l.intensity = 16 * (calm.matches ? 1 : 1 + Math.sin(time * 8 + i * 2) * 0.05 + Math.sin(time * 13 + i) * 0.04); });
+    // Le ombre si ricalcolano a ogni immagine solo se qualcosa si sposta davvero.
+    if (tweens.size || drawn % 4 === 0) renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, camera);
     drawn++;
-    // Telefono in affanno: si abbassa la risoluzione.
+    // Telefono in affanno: prima si abbassa la risoluzione, poi si tolgono le ombre.
     slow = gap > 34 && busy ? slow + 1 : Math.max(0, slow - 0.5);
     if (slow > 20 && ratio > 1) { ratio = Math.max(1, ratio - 0.5); slow = 0; resize(); }
+    else if (slow > 40 && sun.castShadow) { sun.castShadow = false; slow = 0; }
     if (busy || moving || now - awake < IDLE_MS) frame ||= requestAnimationFrame(tick);
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poke(); });
@@ -581,11 +684,14 @@ export function createStage(canvas) {
       const c = document.createElement('canvas');
       const r = new WebGLRenderer({ canvas: c, antialias: true, alpha: true, preserveDrawingBuffer: true });
       r.setSize(144, 176, false);
-      r.toneMapping = NoToneMapping;
+      r.toneMapping = ACESFilmicToneMapping;
+      r.toneMappingExposure = 1.15;
       const s = new Scene();
-      s.add(new HemisphereLight('#eef2ff', '#3a1830', 2.4));
-      const l = new DirectionalLight('#fff', 2);
-      l.position.set(2, 5, 5);
+      s.environment = reflections(r);
+      s.environmentIntensity = 0.8;
+      s.add(new HemisphereLight('#fff0d8', '#6b4526', 1.7));
+      const l = new DirectionalLight('#fff', 2.2);
+      l.position.set(-2, 5, 5);
       s.add(l);
       const cm = new PerspectiveCamera(24, 144 / 176, 0.1, 20);
       cm.position.set(0.5, 1.25, 3.5);
