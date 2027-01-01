@@ -1,16 +1,18 @@
 // Stanze online. I messaggi passano dai server di relay.js, cifrati per ogni giocatore. Il telefono di chi crea la stanza (Host) fa da arbitro:
 // tiene lo stato, controlla le mosse e manda a ciascuno solo ciò che può vedere.
-import { createGame, applyMove, viewFor, MoveError, MAX_PLAYERS, MIN_PLAYERS, MAX_DECKS, decksFor, minDecks } from './engine.js';
+import { createGame, applyMove, viewFor, rank, MoveError, MAX_PLAYERS, MIN_PLAYERS, MAX_DECKS, decksFor, minDecks } from './engine.js';
 import { autoPlay, BOT_NAMES } from './bot.js';
 import { awardsFor } from './awards.js';
 import { guideGame } from './guide.js';
-import { Relay, SERVERS, makeKeys, sharedKey, seal, unseal, topicFor } from './relay.js';
+import { Relay, SERVERS, makeKeys, sharedKey, seal, unseal, topicFor, voiceKey, fingerprint } from './relay.js';
 
-const VERSION = 5; // da aumentare se cambiano i messaggi o le regole
+const VERSION = 6; // da aumentare se cambiano i messaggi o le regole
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // senza I e O, facili da confondere
 const PING_MS = 4000;
 const DEAD_MS = 13000;
 const AUTO_MS = 1100;
+const BURN_MS = 700;   // il fuoco del 10 dura più delle altre giocate
+const REACT_MS = 2800; // tra una reazione e la successiva della stessa persona
 
 export const CODE_LENGTH = 5;
 export const cleanCode = (s) => String(s).toUpperCase().replace(/[^A-Z]/g, '').slice(0, CODE_LENGTH);
@@ -57,9 +59,67 @@ const parse = (text) => {
   try { const m = JSON.parse(text); return m && typeof m === 'object' ? m : null; } catch { return null; }
 };
 const ID = /^[0-9a-f]{32}$/;
+const REACTION = /^[a-z]{3,10}$/;
+
+/**
+ * Registrazioni delle reazioni. Viaggiano su un canale comune, cifrate con una chiave che il banco dà solo a chi è nella stanza.
+ * Ognuna parte una volta sola ed è riconosciuta dalla sua impronta. Restano in memoria finché si è nella stanza.
+ */
+class Voices {
+  constructor(relay, topic) { Object.assign(this, { relay, topic, clips: new Map(), mine: new Map(), sent: new Map(), waiting: new Map(), raw: null, key: null }); }
+
+  setKey(raw) {
+    if (!raw || raw === this.raw) return;
+    this.raw = raw;
+    this.sent.clear();
+    this.key = voiceKey(raw);
+    this.key.catch(() => {});
+  }
+
+  /** Prepara una mia registrazione e la manda, se in questa stanza non è ancora partita. Restituisce l'impronta. */
+  async share(clip) {
+    const id = await fingerprint(clip);
+    this.mine.set(id, clip);
+    if (!this.sent.has(id)) await this.publish(id);
+    return id;
+  }
+
+  async publish(id) {
+    if (!this.key || Date.now() - (this.sent.get(id) || 0) < 4000) return;
+    this.sent.set(id, Date.now());
+    this.relay.publish(this.topic, JSON.stringify({ k: 'clip', h: id, d: await seal(await this.key, this.mine.get(id)) }));
+  }
+
+  async receive(text) {
+    const msg = parse(text);
+    if (!msg || !ID.test(msg.h)) return;
+    if (msg.k === 'need') { if (this.mine.has(msg.h)) this.publish(msg.h).catch(() => {}); return; }
+    if (msg.k !== 'clip' || this.clips.has(msg.h) || this.mine.has(msg.h) || !this.key) return;
+    try {
+      const clip = await unseal(await this.key, msg.d);
+      if (typeof clip !== 'string' || await fingerprint(clip) !== msg.h) return;
+      this.clips.set(msg.h, clip);
+      if (this.clips.size > 90) this.clips.delete(this.clips.keys().next().value);
+      this.waiting.get(msg.h)?.forEach((ok) => ok(clip));
+      this.waiting.delete(msg.h);
+    } catch { /* chiave vecchia o dati rovinati: si sente il suono già pronto */ }
+  }
+
+  /** La registrazione, oppure null se non arriva in tempo. */
+  get(id) {
+    const clip = this.clips.get(id) || this.mine.get(id);
+    if (clip) return Promise.resolve(clip);
+    return new Promise((ok) => {
+      if (!this.waiting.has(id)) this.waiting.set(id, []);
+      this.waiting.get(id).push(ok);
+      setTimeout(() => { if (!this.clips.has(id)) this.relay.publish(this.topic, JSON.stringify({ k: 'need', h: id })); }, 500);
+      setTimeout(() => { this.waiting.delete(id); ok(null); }, 2500);
+    });
+  }
+}
 
 export class Host {
-  /** on.state(snapshot), on.link(ok, info), on.servers(collegati, totale), on.error(testo), on.fatal(testo) */
+  /** on.state(snapshot), on.link(ok, info), on.servers(collegati, totale), on.error(testo), on.fatal(testo), on.react({ p, r, h }) */
   constructor(on, { name, saved, solo = false, guide = null } = {}) {
     this.on = on;
     this.conns = new Map(); // id giocatore -> canale
@@ -73,6 +133,7 @@ export class Host {
       this.solo = !!saved.solo;
       this.guide = saved.guide || null;
       this.kept = saved.kept || {};
+      this.voiceKey = saved.voiceKey;
       this.game = saved.game;
       this.seats = saved.seats;
       this.nextId = saved.nextId;
@@ -87,6 +148,8 @@ export class Host {
       this.seats = [];
       this.nextId = 1;
     }
+    this.voiceKey ||= newToken();
+    this.reacted = new Map(); // id giocatore -> ora dell'ultima reazione
     this.since = Date.now();
     if (!this.solo) this.open().catch(() => on.fatal('Questo browser non permette il gioco online. Prova con Chrome o Safari aggiornati.'));
     this.timer = setInterval(() => this.heartbeat(), PING_MS);
@@ -102,10 +165,13 @@ export class Host {
   async open() {
     [this.topic, this.keys] = await Promise.all([topicFor(this.code), makeKeys()]);
     if (this.closed) return;
-    this.relay = new Relay(servers(), this.topic, {
-      onMessage: (text) => this.receive(text),
+    const voices = `${this.topic}/voci`;
+    this.relay = new Relay(servers(), [this.topic, voices], {
+      onMessage: (text, topic) => (topic === voices ? this.voices.receive(text) : this.receive(text)),
       onStatus: (n) => { this.on.servers(n, this.relay.total); this.on.link(n > 0); },
     });
+    this.voices = new Voices(this.relay, voices);
+    this.voices.setKey(this.voiceKey);
     this.slowTimer = setTimeout(() => { if (!this.closed && !this.relay.count) this.on.link(false); }, 6000);
   }
 
@@ -133,6 +199,7 @@ export class Host {
       conn.seen = Date.now();
       if (m.t === 'hello') this.hello(conn, m);
       else if (m.t === 'move') this.move(conn.member, m.move, m.seq, conn);
+      else if (m.t === 'react') this.react(conn.member, m.r, m.h);
       else if (m.t === 'bye') this.leave(conn);
       else if (m.t === 'ping') this.pinged(conn, m);
     }
@@ -216,6 +283,8 @@ export class Host {
     this.conns.delete(id);
     this.members = this.members.filter((m) => m.id !== id);
     conn?.send({ t: 'refused', text: 'Chi ha creato la stanza ti ha tolto dal tavolo.' });
+    this.voiceKey = newToken(); // chi è stato tolto non può più ascoltare le voci
+    this.voices?.setKey(this.voiceKey);
     this.changed();
   }
 
@@ -302,6 +371,19 @@ export class Host {
 
   play(move, seq) { this.move(0, move, seq); }
 
+  /** Manda a tutti la reazione di un giocatore. voice: impronta della registrazione, se c'è. */
+  react(id, r, voice) {
+    const p = this.seats.indexOf(id);
+    const now = Date.now();
+    if (!this.game || p < 0 || !REACTION.test(r) || now - (this.reacted.get(id) || 0) < REACT_MS) return;
+    this.reacted.set(id, now);
+    const msg = { t: 'react', p, r, h: ID.test(voice) ? voice : undefined };
+    for (const conn of this.conns.values()) conn.send(msg);
+    this.on.react(msg);
+  }
+
+  async sendReaction(r, clip) { this.react(0, r, clip && this.voices ? await this.voices.share(clip).catch(() => undefined) : undefined); }
+
   scheduleAuto() {
     clearTimeout(this.autoTimer);
     const g = this.game;
@@ -315,6 +397,8 @@ export class Host {
     const watching = this.seats.some((_, i) => !auto(i) && !g.players[i].place);
     let wait = !bot(seat) ? AUTO_MS : adding ? 900 : g.phase === 'swap' ? 500 : watching ? 1300 + Math.random() * 700 : 750;
     if (g.chain && !adding && !auto(g.chain.p)) wait = this.guide ? 10000 : AUTO_MS * 3; // tempo per aggiungere una carta uguale, e per leggere il suggerimento
+    const last = g.log[g.log.length - 1];
+    if (g.phase === 'play' && last?.k === 'play' && rank(last.cards[0]) === 10) wait += BURN_MS;
     this.autoTimer = setTimeout(() => {
       if (g !== this.game || !auto(seat)) return;
       const think = () => autoPlay(g, seat, bot(seat));
@@ -326,7 +410,7 @@ export class Host {
   }
 
   snapshot(id) {
-    const base = { code: this.code, host: id === 0, solo: this.solo, guide: !!this.guide };
+    const base = { code: this.code, host: id === 0, solo: this.solo, guide: !!this.guide, voice: this.voiceKey };
     if (!this.game) {
       const n = this.members.length;
       return {
@@ -355,8 +439,8 @@ export class Host {
     if (this.closed) return;
     this.reward();
     this.rev++;
-    const { code, members, game, seats, nextId, decks, solo, guide, kept } = this;
-    store.set('host', { code, members, game, seats, nextId, decks, solo, guide, kept, at: Date.now() });
+    const { code, members, game, seats, nextId, decks, solo, guide, kept, voiceKey } = this;
+    store.set('host', { code, members, game, seats, nextId, decks, solo, guide, kept, voiceKey, at: Date.now() });
     for (const [id, conn] of this.conns) this.sendState(id, conn);
     this.on.state(this.snapshot(0));
     this.scheduleAuto();
@@ -396,10 +480,12 @@ export class Guest {
     this.keys = await makeKeys();
     if (this.closed) return;
     this.since = Date.now();
-    this.relay = new Relay(servers(), `${this.topic}/${this.id}`, {
-      onMessage: (text) => this.receive(text),
+    const voices = `${this.topic}/voci`;
+    this.relay = new Relay(servers(), [`${this.topic}/${this.id}`, voices], {
+      onMessage: (text, topic) => (topic === voices ? this.voices.receive(text) : this.receive(text)),
       onStatus: (n) => { this.on.servers(n, this.relay.total); if (n && !this.linked) this.knock(); },
     });
+    this.voices = new Voices(this.relay, voices);
     this.timer = setInterval(() => this.heartbeat(), 2000);
   }
 
@@ -441,9 +527,11 @@ export class Guest {
       this.rev = msg.rev;
       this.linked = true;
       this.joined = true;
+      this.voices.setKey(msg.state.voice);
       this.on.link(true);
       this.on.state(msg.state);
     } else if (msg.t === 'error') this.on.error(String(msg.text));
+    else if (msg.t === 'react') { if (Number.isInteger(msg.p) && REACTION.test(msg.r)) this.on.react(msg); }
     else if (msg.t === 'refused') { this.stop(); this.on.fatal(String(msg.text), msg.update === true); }
   }
 
@@ -471,6 +559,8 @@ export class Guest {
     if (this.linked && this.relay.count) this.tell({ t: 'move', move, seq });
     else this.on.error('Non sei collegato: sto riprovando.');
   }
+
+  async sendReaction(r, clip) { this.tell({ t: 'react', r, h: clip ? await this.voices.share(clip).catch(() => undefined) : undefined }); }
 
   stop() {
     this.closed = true;

@@ -36,7 +36,7 @@ export function createGame(names, { decks, rnd = randomInt } = {}) {
     const down = deck.splice(-3);
     const up = deck.splice(-3);
     const hand = deck.splice(-3);
-    return { name, down, up, hand, dealt: { up: [...up], hand: [...hand] }, ready: false, place: 0, stats: { taken: 0, tens: 0, twos: 0, risks: 0, fails: 0, adds: 0 } };
+    return { name, down, up, hand, dealt: { up: [...up], hand: [...hand] }, ready: false, place: 0, stats: { taken: 0, tens: 0, twos: 0, risks: 0, fails: 0, adds: 0, burned: 0, set: 0, aces: 0, blinds: 0, peak: 0, copies: 0, spite: 0 } };
   });
   return {
     id: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join(''),
@@ -98,10 +98,12 @@ function setChain(g, i, drawn, r) {
 }
 
 /** Contatori per i premi di fine partita. Le partite salvate da versioni vecchie non li hanno. */
-function tally(p, key, n = 1) { if (p.stats) p.stats[key] += n; }
+function tally(p, key, n = 1) { if (p?.stats) p.stats[key] = (p.stats[key] || 0) + n; }
+function tallyMax(p, key, n) { if (p?.stats) p.stats[key] = Math.max(p.stats[key] || 0, n); }
 function tallyPower(p, cards) {
   if (rank(cards[0]) === 10) tally(p, 'tens', cards.length);
   if (rank(cards[0]) === 2) tally(p, 'twos', cards.length);
+  if (rank(cards[0]) === 14) tally(p, 'aces', cards.length);
 }
 
 function nextTurn(g) {
@@ -114,6 +116,11 @@ function putDown(g, i, cards, from, slot) {
   const p = g.players[i];
   const r = rank(cards[0]);
   tallyPower(p, cards);
+  tallyMax(p, 'set', cards.length);
+  if (r === 10) tallyMax(p, 'burned', g.pile.length);
+  else if (r !== 2 && r === topRank(g)) tally(p, 'copies');
+  if (from === 'down') tally(p, 'blinds');
+  g.by = i; // chi ha messo l'ultima carta sul tavolo
   g.pile.push(...cards);
   if (r === 10) g.burned.push(...g.pile.splice(0));
   const drawn = refill(g, p);
@@ -139,7 +146,9 @@ function takePile(g, i, extra, kind, slot) {
   const count = g.pile.length;
   tally(g.players[i], 'taken', count + extra.length);
   if (extra.length) tally(g.players[i], 'fails');
+  if (g.by !== i) tally(g.players[g.by], 'spite');
   g.players[i].hand.push(...g.pile.splice(0), ...extra);
+  tallyMax(g.players[i], 'peak', g.players[i].hand.length);
   addLog(g, { k: kind, p: i, cards: extra, count, slot });
   nextTurn(g);
 }
@@ -149,10 +158,11 @@ export function applyMove(g, i, move) {
   const p = g.players[i];
   if (!p || !move || typeof move !== 'object') fail('Mossa non valida.');
 
-  if (['swap', 'unswap', 'ready'].includes(move.t)) {
-    if (g.phase !== 'swap') fail('Lo scambio è già finito.');
-    if (p.ready) fail('Hai già confermato.');
-    if (move.t === 'swap') {
+  if (['swap', 'unswap', 'ready', 'unready'].includes(move.t)) {
+    if (g.phase !== 'swap') fail('La partita è appena iniziata.');
+    if (p.ready !== (move.t === 'unready')) fail(p.ready ? 'Hai già confermato.' : 'Stai già scegliendo.');
+    if (move.t === 'unready') p.ready = false;
+    else if (move.t === 'swap') {
       const u = p.up.indexOf(move.up);
       const h = p.hand.indexOf(move.hand);
       if (u < 0 || h < 0) fail('Carta non trovata.');

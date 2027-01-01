@@ -56,14 +56,14 @@ export function capture(root) {
 }
 
 /** Fa viaggiare una carta. flip: parte coperta e si gira. reveal: elemento vero, nascosto fino all'arrivo. */
-function fly(face, from, to, { delay = 0, duration = FLY, flip = false, reveal, vanish = false, linger = 0, wait = false } = {}) {
+function fly(face, from, to, { delay = 0, duration = FLY, flip = false, reveal, vanish = false, linger = 0, wait = false, top = false } = {}) {
   const turner = div('turner', face);
   if (flip) turner.append(div('card back turned'));
   const box = div('fly', turner);
   const size = Math.max(to.w, from.w); // si disegna alla misura più grande, per restare nitida
   const ratio = to.w >= from.w ? to.h / to.w : from.h / from.w;
   box.style.cssText = `--card-w:${size}px;--card-h:${size * ratio}px;left:${to.x - size / 2}px;top:${to.y - (size * ratio) / 2}px`;
-  if (linger) box.style.zIndex = 1; // la carta girata si deve leggere
+  if (linger || top) box.style.zIndex = 1; // la carta girata si deve leggere
   getLayer().append(box);
   if (reveal) { reveal.style.visibility = 'hidden'; hidden.push(reveal); }
   const end = delay + duration + linger;
@@ -121,18 +121,92 @@ function rewind(root, faces, at, glyph, delay) {
 }
 const rankOf = (el) => (Number(el.dataset.card) % 13) + 2;
 
-/** Le carte eliminate dal 10 schizzano via dal tavolo. */
-function scatter(faces, delay) {
-  faces.forEach(({ face, at }, i) => {
-    const box = div('fly', face);
-    box.style.cssText = `--card-w:${at.w}px;--card-h:${at.h}px;left:${at.x - at.w / 2}px;top:${at.y - at.h / 2}px`;
-    getLayer().append(box);
-    const angle = (i / Math.max(1, faces.length - 1) - 0.5) * 2.2;
-    run(box, [
-      { transform: `rotate(${at.rot})`, opacity: 1 },
-      { transform: `translate(${Math.sin(angle) * 130}px, ${-Math.cos(angle) * 90}px) rotate(${angle * 70}deg) scale(.7)`, opacity: 0 },
-    ], { duration: 480, delay: delay + i * 25, easing: EASE_OUT }).onfinish = () => box.remove();
+/* ---------- Fuoco del 10 ---------- */
+
+export const BURN = 1150;  // quanto ci mette una carta a bruciare
+const EDGE_FROM = 1.3;     // il bordo del fuoco parte sotto la carta...
+const EDGE_TO = -0.12;     // ...e finisce sopra, in altezze di carta
+
+/** Bordo bruciato, diverso per ogni carta: la maschera che la consuma e, sopra, la parte annerita e incandescente. */
+function burntEdge() {
+  const line = Array.from({ length: 15 }, (_, i) => `${(i * 100 / 14).toFixed(1)} ${(150 + Math.sin(i * 1.3 + Math.random() * 6) * 3 + (Math.random() - 0.5) * 9).toFixed(1)}`);
+  const path = `M${line.join('L')}`;
+  const uri = (body) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 300" preserveAspectRatio="none">${body}</svg>`)}")`;
+  return {
+    mask: uri(`<path d="${path}L100 0L0 0Z"/>`),
+    glow: uri(`<defs><linearGradient id="g" x1="0" y1="122" x2="0" y2="152" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#1a0904" stop-opacity="0"/><stop offset=".62" stop-color="#1a0904" stop-opacity=".9"/><stop offset="1" stop-color="#1a0904"/></linearGradient></defs>`
+      + `<path d="${path}L100 118L0 118Z" fill="url(#g)"/><path d="${path}" fill="none" stroke="#ff5a1f" stroke-width="9" stroke-opacity=".75"/><path d="${path}" fill="none" stroke="#ffc14d" stroke-width="4.5"/><path d="${path}" fill="none" stroke="#fff3c4" stroke-width="1.6"/>`),
+  };
+}
+// Il disegno è alto tre carte: spostandolo, il bordo a metà disegno sale lungo la carta.
+const edge = (t) => EDGE_FROM + (EDGE_TO - EDGE_FROM) * t; // a che altezza è il bordo, t da 0 a 1
+const edgeAt = (y) => `0% ${((1.5 - y) / 2) * 100}%`;
+
+/** Le carte eliminate dal 10 prendono fuoco dal basso e si consumano. since: da quando sono visibili. */
+function burn(faces, at, delay, since = () => 0) {
+  const layer = getLayer();
+  const heat = div('heat');
+  heat.style.cssText = `left:${at.x - 110}px;top:${at.y - 110}px`;
+  layer.append(heat);
+  run(heat, [{ opacity: 0, transform: 'scale(.5)' }, { opacity: 1, transform: 'scale(1)', offset: 0.25 }, { opacity: 0.8, transform: 'scale(1.1)', offset: 0.7 }, { opacity: 0, transform: 'scale(1.25)' }],
+    { duration: BURN + 250, delay: delay - 60 }).onfinish = () => heat.remove();
+  faces.forEach(({ face, at: a }, i) => {
+    const { mask, glow } = burntEdge();
+    const coal = div('coal');
+    const paper = div('paper', face, coal);
+    const box = div('fly', paper);
+    box.style.cssText = `--card-w:${a.w}px;--card-h:${a.h}px;left:${a.x - a.w / 2}px;top:${a.y - a.h / 2}px;transform:rotate(${a.rot})`;
+    paper.style.webkitMaskImage = paper.style.maskImage = mask;
+    coal.style.backgroundImage = glow;
+    layer.append(box);
+    const begin = delay + i * 45;
+    const move = (prop) => [{ [prop]: edgeAt(EDGE_FROM) }, { [prop]: edgeAt(EDGE_TO) }];
+    const options = { duration: BURN - 150, delay: begin };
+    run(paper, move('maskPosition'), options);
+    if (!('maskPosition' in paper.style)) run(paper, move('webkitMaskPosition'), options);
+    run(coal, move('backgroundPosition'), options);
+    if (since(i)) run(box, [{ visibility: 'hidden' }, { visibility: 'visible' }], { duration: 1, delay: since(i) });
+    // La carta si accartoccia un po' mentre brucia.
+    run(box, [{ transform: `rotate(${a.rot})` }, { transform: `translateY(-5px) rotate(calc(${a.rot} + ${i % 2 ? 5 : -5}deg)) scale(.96)` }], { duration: BURN - 150, delay: begin, easing: 'ease-in' }).onfinish = () => box.remove();
   });
+  const xs = faces.map((f) => f.at.x), { w, h } = faces[0].at;
+  const left = Math.min(...xs) - w / 2, width = Math.max(...xs) + w / 2 - left, bottom = at.y + h / 2;
+  const bit = (cls, x, y, frames, duration, wait) => {
+    const el = div(cls);
+    el.style.cssText = `left:${x}px;top:${y}px`;
+    layer.append(el);
+    run(el, frames, { duration, delay: wait }).onfinish = () => el.remove();
+  };
+  // Fiamme: nascono dal bordo che sale.
+  const count = 22 + faces.length * 2;
+  for (let k = 0; k < count; k++) {
+    const t = 0.12 + 0.72 * (k / count);
+    const size = (0.7 + Math.random() * 0.6) * (k % 2 ? 1 : -1);
+    const tall = Math.abs(size);
+    const sway = (Math.random() - 0.5) * 22;
+    const up = h * (0.18 + Math.random() * 0.22);
+    bit('flame', left + width * ((k * 0.618) % 1), bottom - h * (1 - Math.min(1, edge(t))), [
+      { transform: `translate(-50%, -70%) scale(${size * 0.4}, ${tall * 0.3})`, opacity: 0 },
+      { transform: `translate(calc(-50% + ${sway * 0.4}px), calc(-70% - ${up * 0.3}px)) scale(${size}, ${tall * 1.15})`, opacity: 0.95, offset: 0.3 },
+      { transform: `translate(calc(-50% + ${sway}px), calc(-70% - ${up}px)) scale(${size * 0.2}, ${tall * 0.7})`, opacity: 0 },
+    ], 360 + Math.random() * 180, delay - 110 + t * (BURN - 150));
+  }
+  // Scintille che volano su e cenere che scende.
+  for (let k = 0; k < 18; k++) {
+    const t = Math.random();
+    const dx = (Math.random() - 0.5) * 90;
+    bit('spark', left + width * Math.random(), bottom - h * t, [
+      { transform: 'translate(0, 0) scale(1)', opacity: 0 }, { transform: `translate(${dx * 0.3}px, -30px) scale(1)`, opacity: 1, offset: 0.2 },
+      { transform: `translate(${dx}px, ${-80 - Math.random() * 90}px) scale(.3)`, opacity: 0 },
+    ], 600 + Math.random() * 450, delay + t * (BURN - 350));
+  }
+  for (let k = 0; k < 10; k++) {
+    const dx = (Math.random() - 0.5) * 40;
+    bit('ash', left + width * Math.random(), bottom - h * (0.3 + Math.random() * 0.7), [
+      { transform: 'translate(0, 0) rotate(0deg)', opacity: 0 }, { transform: `translate(${dx * 0.5}px, 8px) rotate(90deg)`, opacity: 0.9, offset: 0.25 },
+      { transform: `translate(${dx}px, ${h * 0.6}px) rotate(260deg)`, opacity: 0 },
+    ], 700 + Math.random() * 400, delay + BURN * (0.35 + Math.random() * 0.45));
+  }
 }
 
 /** Millisecondi dopo cui l'ultima carta pescata lascia il mazzo. */
@@ -199,6 +273,7 @@ export function animateTable(root, before, view, event, face, emptied) {
   if (emptied) deckEnds(root, lastDraw(event));
 
   if (event && (event.k === 'play' || failed)) {
+    const tens = [];
     event.cards.forEach((c, i) => {
       const target = el('pile', c);
       const to = target ? measure(target) : now.middle;
@@ -207,8 +282,8 @@ export function animateTable(root, before, view, event, face, emptied) {
           : before.cards.get(c) || before.seats.get(event.p) || before.middle;
       const flip = event.from === 'deck' || event.from === 'down' || failed;
       const burnt = event.k === 'play' && view.pileCount === 0;
-      fly(face(c), from, to, { delay: i * 50, flip, reveal: target, linger: failed ? HOLD : 0, vanish: burnt });
-      if (burnt) scatter([{ face: face(c), at: to }], FLY + i * 50);
+      fly(face(c), from, to, { delay: i * 50, flip, reveal: target, linger: failed ? HOLD : 0, top: burnt });
+      if (burnt) tens.push({ face: face(c), at: to });
     });
     next = FLY + (event.cards.length - 1) * 50;
     if (event.k === 'play') {
@@ -216,7 +291,10 @@ export function animateTable(root, before, view, event, face, emptied) {
       if (event.reset) rewind(root, before.pile.map((c) => ({ face: face(c), at: before.cards.get(c) })), at, face(event.cards[0]).querySelector('.s svg'), next - 40);
       else if (view.pileCount === 0) {
         ring(now.middle, 'fire', next - 60);
-        scatter(before.pile.map((c) => ({ face: face(c), at: before.cards.get(c) })), next - 40);
+        const under = before.pile.map((c) => ({ face: face(c), at: before.cards.get(c) }));
+        burn([...under, ...tens], now.middle, next, (i) => (i < under.length ? 0 : FLY + (i - under.length) * 50 - 20));
+        const gone = root.querySelector('.pile.gone'); // le ultime carte restano sbiadite, ma solo a fuoco finito
+        if (gone) run(gone, [{ opacity: 0 }, { opacity: 0, offset: 0.8 }, { opacity: 1 }], { duration: next + BURN + 200, fill: 'none' });
       }
       const place = root.querySelector(`[data-seat="${event.p}"]`);
       if (event.stage && place) run(place, [{ transform: 'scale(1)' }, { transform: 'scale(1.1)' }, { transform: 'scale(1)' }], { duration: 420, delay: next, fill: 'none' });

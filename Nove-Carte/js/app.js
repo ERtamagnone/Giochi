@@ -1,9 +1,12 @@
 import { Host, Guest, store, cleanCode, cleanName, CODE_LENGTH } from './net.js';
-import { h, renderHome, renderLobby, renderTable, renderEnd, renderGuideEnd, renderWaiting, resetTable, rulesContent, standingsTable, hideBanner, closeQr, colorHelp } from './ui.js';
+import { h, renderHome, renderLobby, renderTable, renderEnd, renderGuideEnd, renderReading, renderWaiting, closeFaces, openFaces, playVoice, showFace, voicesContent, resetTable, rulesContent, standingsTable, hideBanner, closeQr, colorHelp } from './ui.js';
 import { watchUpdates } from './update.js';
+import { voiceOf, voicesOff } from './voice.js';
 import { startScan } from './scan.js';
 import { stopFx } from './fx.js';
+import { rank } from './engine.js';
 import { play as sound } from './sound.js';
+import { isClip } from './clip.js';
 import { record, standings, clearScores } from './scores.js';
 
 const root = document.getElementById('app');
@@ -17,6 +20,8 @@ let state = null;
 let installEvent = null;
 let wakeLock = null;
 let wasMyTurn = false;
+let reading = null; // regole aperte prima della partita guidata: { next }
+let reactedAt = 0;
 let lastCard = false; // l'ultima giocata è ancora in mostra
 let endTimer;
 const CONNECTING = 'Mi collego ai server…';
@@ -68,7 +73,7 @@ const events = {
     if (s.stage === 'game' && s.view.phase === 'end') {
       record(s.view);
       // Prima si vede l'ultima carta sul tavolo, poi la premiazione.
-      if (state?.stage === 'game' && state.view.phase === 'play') { lastCard = true; endTimer = setTimeout(() => { lastCard = false; draw(); }, 1500); }
+      if (state?.stage === 'game' && state.view.phase === 'play') { lastCard = true; endTimer = setTimeout(() => { lastCard = false; draw(); }, rank(s.view.log.at(-1)?.cards?.[0] ?? 0) === 10 ? 2100 : 1500); }
     } else { clearTimeout(endTimer); lastCard = false; }
     state = s;
     draw();
@@ -78,6 +83,16 @@ const events = {
     keepAwake();
   },
   link: showLink,
+  async react(msg) {
+    const room = session;
+    if (state?.stage !== 'game' || msg.p === state.view.me) return; // la mia si è già vista e sentita
+    const player = state.view.players[msg.p];
+    if (!player) return;
+    const clip = msg.h && !voicesOff() && session.voices ? await session.voices.get(msg.h) : null;
+    if (room !== session || state?.stage !== 'game') return;
+    showFace(root, msg, state.view.me, player.name);
+    if (isClip(clip)) playVoice(clip); else sound(msg.r);
+  },
   servers(n, total) {
     serverText = `Server collegati: ${n} su ${total}`;
     const el = document.getElementById('servers');
@@ -96,6 +111,8 @@ function end() {
   session?.close?.();
   session = null;
   state = null;
+  reading = null;
+  closeFaces();
   clearTimeout(endTimer);
   lastCard = false;
   stopFx();
@@ -130,18 +147,39 @@ function go(next) {
   session = new Host(events, { name: next.name, solo: next.t === 'solo' });
 }
 
+/** Prima si leggono le regole, poi parte la partita con il bot. */
+function readRules(next) { reading = { next }; draw(); }
+
 /** Alla prima partita chiede se si vuole imparare. Chi ha già giocato o risposto non viene più disturbato. */
 function firstTime(next) {
   if (store.get('guide') || store.get('name')) return false;
   const start = (fn) => () => { store.set('name', next.name); fn(next); };
+  const skip = start((n) => { store.set('guide', 'no'); go(n); });
   openDialog([h('h2', {}, 'È la tua prima partita?'),
-    h('p', {}, 'Prima di iniziare puoi fare una breve partita guidata contro un bot: impari le regole giocando.'),
+    h('p', {}, 'Prima di iniziare puoi leggere le regole e provarle in una breve partita guidata contro un bot.'),
     next.t === 'join' && h('p', {}, 'Se gli amici stanno per iniziare, saltala: la ritrovi in “Come si gioca”.')].filter(Boolean),
-  [['Sì, fammi vedere', 'main', start(startGuide)], ['No, so già giocare', '', start((n) => { store.set('guide', 'no'); go(n); })]]);
+  [['Sì, fammi vedere', 'main', () => readRules(next)], ['No, so già giocare', '', skip]]);
   return true;
 }
 
 const act = {
+  startGuide() { const { next } = reading; reading = null; store.set('name', next.name); startGuide(next); },
+  skipReading() { const { next } = reading; reading = null; store.set('name', next.name); store.set('guide', 'no'); go(next); },
+  faces() { openFaces(act.react); },
+  react(r) {
+    if (state?.stage !== 'game') return;
+    if (Date.now() - reactedAt < 3000) { toast('Una reazione alla volta: aspetta un attimo'); return; }
+    reactedAt = Date.now();
+    const clip = voiceOf(r);
+    showFace(root, { p: state.view.me, r }, state.view.me, 'Tu');
+    if (clip) playVoice(clip); else sound(r);
+    session.sendReaction(r, clip);
+  },
+  voices() {
+    const { content, close } = voicesContent();
+    openDialog(content, [['Fatto', 'main']]);
+    dialog.addEventListener('close', close, { once: true });
+  },
   skipGuide() {
     const { next } = session.guide;
     end();
@@ -260,7 +298,9 @@ function showUpdate() {
 
 function draw() {
   showUpdate();
-  if (!session) renderHome(root, { name: store.get('name') || '', code: hashCode(), install: !installed(), act });
+  if (state?.stage !== 'game' || state.view.phase === 'end') closeFaces();
+  if (!session && reading) renderReading(root, { start: act.startGuide, skip: act.skipReading });
+  else if (!session) renderHome(root, { name: store.get('name') || '', code: hashCode(), install: !installed(), act });
   else if (!state) return;
   else if (state.stage === 'lobby') { stopFx(); renderLobby(root, state, { url: roomUrl(), serverText, act }); }
   else if (state.guide && state.view.phase === 'end' && !lastCard) { hideBanner(); renderGuideEnd(root, state, { next: session.guide.next, act }); }

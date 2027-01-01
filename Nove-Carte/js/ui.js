@@ -3,8 +3,10 @@ import { rank, suit } from './engine.js';
 import { MAX_BOTS } from './bot.js';
 import { AWARDS } from './awards.js';
 import { nextTip } from './guide.js';
+import { dropVoice, micError, muteVoices, REACTIONS, record as recordVoice, saveVoice, voiceOf, voicesOff } from './voice.js';
+import { decode, MAX_MS, RATE } from './clip.js';
 import { animateTable, lastDraw, calm, capture, confetti, dealTable, FLY, moveSelection, stopFx } from './fx.js';
-import { isOn, play as sound, toggle as toggleSound } from './sound.js';
+import { isOn, play as sound, playClip, toggle as toggleSound } from './sound.js';
 import { counts, pointsFor } from './scores.js';
 
 /** Crea un elemento. I testi passano sempre da textContent, mai da HTML. */
@@ -69,6 +71,12 @@ const ICON = {
   rules: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 2.8c-2.2 0-3.8 1.4-3.9 3.4h2.2c.1-.9.7-1.5 1.7-1.5s1.6.6 1.6 1.4c0 .8-.4 1.2-1.3 1.8-1 .7-1.5 1.4-1.5 2.7v.4H13v-.3c0-.7.3-1.1 1.2-1.7 1.1-.7 1.7-1.6 1.7-2.9 0-2-1.6-3.3-3.9-3.3zM11.9 15.8a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6z',
   soundOn: 'M3 9v6h4l5 5V4L7 9zm11-1.2v8.4a4.5 4.5 0 0 0 0-8.4zm0-4.6v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z',
   soundOff: 'M3 9v6h4l5 5V4L7 9zm18.5 1.2-1.4-1.4-2.6 2.6-2.6-2.6-1.4 1.4 2.6 2.6-2.6 2.6 1.4 1.4 2.6-2.6 2.6 2.6 1.4-1.4-2.6-2.6z',
+  off: 'M12 4c4 0 7.7 1.6 10.5 4.2L12 20.5 1.5 8.2C4.3 5.6 8 4 12 4zM3.3 2 21.5 20.2 20 21.7 1.8 3.5z',
+  face: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zM8.5 8a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM7 13a5 5 0 0 0 10 0z',
+  play: 'M7 4v16l13-8z',
+  mic: 'M12 2a3.5 3.5 0 0 0-3.5 3.5v6a3.5 3.5 0 0 0 7 0v-6A3.5 3.5 0 0 0 12 2zM5 11h2a5 5 0 0 0 10 0h2a7 7 0 0 1-6 6.9V21h-2v-3.1A7 7 0 0 1 5 11z',
+  stop: 'M6 6h12v12H6z',
+  bin: 'M9 2h6l1 2h4v2H4V4h4zM5 8h14l-1 13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1zm4 2v9h1.8v-9zm4.2 0v9H15v-9z',
   exit: 'M5 3h8a2 2 0 0 1 2 2v3h-2V5H5v14h8v-3h2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm12.5 4.5L22 12l-4.5 4.5-1.4-1.4 2.1-2.1H9v-2h9.2l-2.1-2.1z',
 };
 const BADGE = {
@@ -78,6 +86,14 @@ const BADGE = {
   brave: 'M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.6l-6.2 3.5 1.4-7L2 9.3l7-.8z',
   unlucky: 'M7 14.5a4.3 4.3 0 0 1-.5-8.5A6 6 0 0 1 18 7.2a3.8 3.8 0 0 1-.5 7.3zM8 16.5l-1.5 5h2l1.5-5zm4 0l-1.5 5h2l1.5-5zm4 0l-1.5 5h2l1.5-5z',
   quick: 'M13.5 1.5 4 14h6l-1.5 8.5L19 9.5h-6.5z',
+  torch: POWER[10],
+  triple: 'M3 5h6v13H3zm7.5-2h6v13h-6zM18 7h4v13h-9v-2h5z',
+  ace: 'M10.2 3h3.6L21 21h-4.3l-1.4-4H8.7l-1.4 4H3zM12 7.5 9.8 14h4.4z',
+  hawk: 'M12 5c5 0 8.6 4 10 7-1.4 3-5 7-10 7S3.4 15 2 12c1.4-3 5-7 10-7zm0 2.8a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4zm0 2.2a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
+  clean: 'M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8zM19 15l.9 2.6 2.6.9-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9zM5 15.5l.7 1.8 1.8.7-1.8.7L5 20.5l-.7-1.8-1.8-.7 1.8-.7z',
+  comeback: 'M3 17l6-6 4 4 5-5.5V13h3V4h-9v3h3.7L13 10.7l-4-4-8 8z',
+  copy: 'M8 2h12v15H8zm2 2v11h8V4zM4 6h2v13h10v2H4z',
+  spite: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM5.5 2 9 5 4.5 8zm13 0L15 5l4.5 3zM7.5 9l3.5 2.2-3.5 1.3zm9 0L13 11.2l3.5 1.3zM7.5 15a5 5 0 0 0 9 0z',
 };
 const badge = (id, n) => h('span.badge', { class: id, role: 'img', 'aria-label': AWARDS[id].title + (n > 1 ? `, ${n} volte` : ''), title: AWARDS[id].title }, suitIcon(0, BADGE[id]), n > 1 && h('i', {}, n));
 /** Badge vinti nella stanza, i più ripetuti per primi. */
@@ -144,11 +160,11 @@ function seat(v, i, state, act) {
   } else {
     body = h('div.minis', {}, p.down.map((d, s) => (p.up[s] != null ? mini(p.up[s]) : h('span.mini', { class: d ? 'back' : 'none' }))));
   }
-  const status = p.place ? '' : v.phase === 'swap' && p.ready ? '✓' : p.auto ? 'auto' : !p.online ? 'off' : p.hand > 3 ? handCount(p.hand) : String(p.hand);
+  const mark = v.phase === 'swap' && p.ready ? '✓' : p.auto ? 'auto' : !p.online ? 'off' : '';
   return h('section.seat', {
     class: [v.phase === 'play' && v.turn === i && 'turn', !p.online && 'offline'].filter(Boolean).join(' '),
     'data-seat': i, 'aria-label': `${p.name}, ${cards(p.hand)} in mano`,
-  }, h('span.who', {}, p.bot && botIcon(), p.name), status && h('span.count', { title: 'Carte in mano' }, status), body, v.phase === 'play' && badges(p.badges, 3));
+  }, h('span.who', {}, p.bot && botIcon(), p.name), !p.place && h('span.count', { title: 'Carte in mano', class: mark === '✓' ? 'ok' : mark ? 'away' : '' }, handCount(p.hand), mark === '✓' ? h('i', {}, mark) : mark && h('i', { role: 'img', 'aria-label': mark === 'auto' ? 'gioca da solo' : 'scollegato' }, mark === 'auto' ? botIcon() : suitIcon(0, ICON.off))), body, v.phase === 'play' && badges(p.badges, 3));
 }
 
 // Avversari attorno al tavolo: quanti su ogni lato, quanti in alto.
@@ -262,8 +278,7 @@ function mySide(v, act, redraw, starting) {
       h('button.btn.main', { type: 'button', onclick: () => act.play({ t: 'ready' }) }, 'Pronto'),
     ];
   } else if (v.phase === 'swap') {
-    const wait = v.players.filter((p) => !p.ready).map((p) => p.name);
-    actions = h('p', {}, wait.length > 3 ? `Aspettiamo ${wait.length} giocatori` : `Aspettiamo ${wait.join(', ')}`);
+    actions = h('button.btn', { type: 'button', onclick: () => act.play({ t: 'unready' }) }, 'Cambia ancora');
   } else if (legal.add.length) {
     actions = h('button.btn.main', { type: 'button', onclick: () => act.play({ t: 'add' }) }, legal.add.length > 1 ? `Butta anche le ${legal.add.length} carte uguali pescate` : `Butta anche ${{ 8: 'l’', 12: 'la ', 14: 'l’' }[rank(legal.add[0])] || 'il '}${NAME[rank(legal.add[0])]} che hai pescato`);
   } else if (!myTurn) actions = h('p.muted', {}, v.phase === 'end' ? 'Partita finita' : `Tocca a ${v.players[v.turn].name}`);
@@ -277,7 +292,9 @@ function mySide(v, act, redraw, starting) {
     actions = !picked.length ? h('p.prompt', {}, v.again ? 'Scegli un’altra carta' : 'Scegli una carta') : h('button.btn.main', { type: 'button', onclick: () => { const c = picked; picked = []; act.play({ t: 'play', cards: c }); } },
       `Gioca ${picked.length > 1 ? picked.length + ' × ' : ''}${NAME[rank(picked[0])]}`);
   }
+  const wait = v.phase === 'swap' ? v.players.filter((p) => !p.ready).map((p) => p.name) : [];
   const hint = swapping ? 'Tocca una carta in mano e una scoperta'
+    : wait.length ? `Sei pronto. Aspettiamo ${wait.length > 3 ? `${wait.length} giocatori` : wait.join(', ')}`
     : legal.add.length ? 'Fai presto: vale finché il prossimo non gioca'
     : myTurn && legal.take ? 'Non hai carte da giocare'
       : myTurn && legal.extra.length ? 'Puoi aggiungere anche le scoperte uguali' : null;
@@ -287,7 +304,7 @@ function mySide(v, act, redraw, starting) {
   const cls = [myTurn && 'turn', starting && 'start', zoom && 'zoom', swapping && 'swapping', me.place && 'over'].filter(Boolean).join(' ');
   return [h('div.mine', { class: cls },
     myTurn && h('strong.your-turn', {}, v.again ? 'Ancora tu!' : 'Tocca a te!'),
-    v.hand.length > 3 && h('span.in-hand', { role: 'img', 'aria-label': `${v.hand.length} carte in mano` }, handCount(v.hand.length)),
+    !me.place && h('span.in-hand', { role: 'img', 'aria-label': `${cards(v.hand.length)} in mano` }, handCount(v.hand.length)),
     v.phase === 'play' && me.badges && h('div.my-badges', {}, badges(me.badges, 3)),
     hand, h('div.bank', {}, bench),
     hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
@@ -361,6 +378,7 @@ export function renderTable(root, state, act) {
   const cols = rivals <= 3 ? rivals : rivals === 5 || rivals === 6 ? 3 : 4;
   root.replaceChildren(h('div.table', { class: [v.phase === 'swap' && 'choosing', state.guide && 'guiding'].filter(Boolean).join(' '), style: { '--cols': cols, '--rows': Math.ceil(rivals / cols) } },
     h('div.bar', {}, h('strong', {}, 'Nove carte'), h('div', {},
+      h('button.icon-btn.react', { type: 'button', 'aria-label': 'Reazioni', title: 'Reazioni', onclick: act.faces }, suitIcon(0, ICON.face)),
       soundButton(),
       !state.guide && h('button.icon-btn', { type: 'button', 'aria-label': 'Regole', title: 'Regole', onclick: act.rules }, suitIcon(0, ICON.rules)),
       state.guide ? h('button.link', { type: 'button', onclick: act.skipGuide }, 'Salta')
@@ -408,7 +426,8 @@ export function renderHome(root, { name, code, install, act }) {
     install && h('div.install.push', {}, h('p', {}, 'Mettilo sul telefono come un’app.'), h('button.btn', { type: 'button', onclick: act.install }, 'Installa')),
     h('div.row.links', { class: install ? '' : 'push' },
       h('button.link', { type: 'button', onclick: act.rules }, 'Come si gioca'),
-      h('button.link', { type: 'button', onclick: act.scores }, 'Classifica generale')),
+      h('button.link', { type: 'button', onclick: act.scores }, 'Classifica generale'),
+      h('button.link', { type: 'button', onclick: act.voices }, 'Le tue reazioni')),
     recolors() && h('button.link', { type: 'button', onclick: act.colors }, 'I colori sembrano sbagliati?')));
 }
 
@@ -491,6 +510,7 @@ export function renderLobby(root, state, { url, serverText, act }) {
   root.replaceChildren(h('div.page', {},
     h('div.invite', {}, qr, h('div', {}, h('p.muted', {}, 'Codice stanza'), h('p.room-code', { id: 'room-code' }, code))),
     h('button.btn', { type: 'button', onclick: act.share }, 'Invita gli amici'),
+    h('button.btn.voices', { type: 'button', onclick: act.voices }, suitIcon(0, ICON.mic), 'Registra le tue reazioni'),
     settings(state, act),
     h('div', {}, h('p.muted', {}, plural(members.length, 'giocatore', 'giocatori') + ' su 12'),
       h('ul.people', {}, members.map((m) => h('li', { class: m.online ? '' : 'off' }, m.bot && botIcon(), m.name,
@@ -580,22 +600,110 @@ export function renderGuideEnd(root, state, { next, act }) {
       h('button.link', { type: 'button', onclick: act.guideAgain }, 'Rifai la partita guidata'))));
 }
 
-export function rulesContent() {
-  return [
-    h('h2', {}, 'Come si gioca'),
-    h('p', {}, 'Vince chi finisce per primo tutte le carte. Si continua fino al terzo posto.'),
-    h('h3', {}, 'All’inizio'),
-    list('Ognuno ha 3 carte coperte, 3 scoperte e 3 in mano.', 'Prima di iniziare puoi scambiare le tue scoperte con quelle in mano, come preferisci. Le coperte non si toccano.'),
-    h('h3', {}, 'Il tuo turno'),
-    list('Gioca una carta di valore uguale o superiore. L’ordine è 3, 4, 5, 6, 7, 8, 9, J, Q, K, A.', 'Puoi giocare insieme più carte dello stesso valore.', 'Finché c’è il mazzo, peschi da solo fino ad avere 3 carte in mano.', 'Se peschi una carta uguale a quella che hai buttato, puoi buttare anche quella finché il prossimo non gioca.'),
-    h('h3', {}, 'Se non hai carte da giocare'),
-    list('Prendi tutte le carte dal tavolo.', 'Oppure rischia: giri una carta del mazzo. Se va bene è giocata, se no la prendi insieme a tutte le altre.'),
-    h('h3', {}, 'Carte speciali, sempre giocabili'),
-    list('10: elimina le carte sul tavolo, poi tocca al prossimo.', '2: azzera la scala e giochi subito un’altra carta qualsiasi.'),
-    h('h3', {}, 'Il finale'),
-    list('Finito il mazzo, finisci le carte in mano, poi le scoperte, infine le coperte, una alla volta e alla cieca.', 'Finché hai carte in mano non puoi giocare le scoperte, anche quando raccogli dal tavolo.', 'Se butti insieme tutte le ultime carte in mano, puoi aggiungere le scoperte dello stesso valore.'),
-    h('h3', {}, 'Classifica generale'),
-    list('3 punti al primo, 2 al secondo, 1 al terzo. L’ultimo non prende punti.', 'Ogni telefono conta le partite finite a cui ha partecipato, in base ai nomi: usate sempre lo stesso.', 'I bot non entrano in classifica e le partite da soli contro i bot non contano.'),
-    h('h3', {}, 'I colori sembrano sbagliati?'), ...colorHelp(),
-  ];
+/** Le regole del gioco: nella finestra "Come si gioca" e prima della partita guidata. */
+const rulesText = () => [
+  h('p', {}, 'Vince chi finisce per primo tutte le carte. Si continua fino al terzo posto.'),
+  h('h3', {}, 'All’inizio'),
+  list('Ognuno ha 3 carte coperte, 3 scoperte e 3 in mano.', 'Prima di iniziare puoi scambiare le tue scoperte con quelle in mano, come preferisci. Le coperte non si toccano.'),
+  h('h3', {}, 'Il tuo turno'),
+  list('Gioca una carta di valore uguale o superiore. L’ordine è 3, 4, 5, 6, 7, 8, 9, J, Q, K, A.', 'Puoi giocare insieme più carte dello stesso valore.', 'Finché c’è il mazzo, peschi da solo fino ad avere 3 carte in mano.', 'Se peschi una carta uguale a quella che hai buttato, puoi buttare anche quella finché il prossimo non gioca.'),
+  h('h3', {}, 'Se non hai carte da giocare'),
+  list('Prendi tutte le carte dal tavolo.', 'Oppure rischia: giri una carta del mazzo. Se va bene è giocata, se no la prendi insieme a tutte le altre.'),
+  h('h3', {}, 'Carte speciali, sempre giocabili'),
+  list('10: elimina le carte sul tavolo, poi tocca al prossimo.', '2: azzera la scala e giochi subito un’altra carta qualsiasi.'),
+  h('h3', {}, 'Il finale'),
+  list('Finito il mazzo, finisci le carte in mano, poi le scoperte, infine le coperte, una alla volta e alla cieca.', 'Finché hai carte in mano non puoi giocare le scoperte, anche quando raccogli dal tavolo.', 'Se butti insieme tutte le ultime carte in mano, puoi aggiungere le scoperte dello stesso valore.'),
+];
+
+export const rulesContent = () => [
+  h('h2', {}, 'Come si gioca'), ...rulesText(),
+  h('h3', {}, 'Classifica generale'),
+  list('3 punti al primo, 2 al secondo, 1 al terzo. L’ultimo non prende punti.', 'Ogni telefono conta le partite finite a cui ha partecipato, in base ai nomi: usate sempre lo stesso.', 'I bot non entrano in classifica e le partite da soli contro i bot non contano.'),
+  h('h3', {}, 'Premi e badge'),
+  h('p', {}, 'A fine partita ne escono fino a cinque. Restano accanto al nome finché non si esce dalla stanza.'),
+  h('ul.all-badges', {}, Object.entries(AWARDS).map(([id, a]) => h('li', {}, badge(id), h('span', {}, h('b', {}, a.title), `: ${a.how}`)))),
+  h('h3', {}, 'I colori sembrano sbagliati?'), ...colorHelp(),
+];
+
+/** Prima della partita guidata si leggono le regole, con calma. */
+export function renderReading(root, { start, skip }) {
+  root.replaceChildren(h('div.page.reading', {}, h('h2', {}, 'Prima le regole'), h('p.muted', {}, 'Leggile con calma. Poi le provi subito contro un bot.'), ...rulesText(),
+    h('div.stack.push.dock', {},
+      h('button.btn.main', { type: 'button', onclick: start }, 'Ho letto, iniziamo'),
+      h('button.link', { type: 'button', onclick: skip }, 'Salta'))));
+}
+
+/* ---------- Reazioni ---------- */
+
+const SHOW_MS = 2400;
+let faces = null;
+export function closeFaces() { faces?.remove(); faces = null; }
+
+/** Le sei faccine, sotto la barra in alto. Si chiudono con un tocco fuori. */
+export function openFaces(onPick) {
+  if (faces) { closeFaces(); return; }
+  const mute = h('button.link', { type: 'button', 'aria-pressed': String(voicesOff()), onclick: () => { muteVoices(!voicesOff()); label(); } });
+  const label = () => { mute.textContent = voicesOff() ? 'Riattiva le voci degli altri' : 'Silenzia le voci degli altri'; mute.setAttribute('aria-pressed', String(voicesOff())); };
+  label();
+  faces = h('div.faces', { role: 'dialog', 'aria-label': 'Reazioni' },
+    h('div.face-row', {}, REACTIONS.map((x) => h('button.face', { type: 'button', 'aria-label': x.name, title: x.name, onclick: () => { closeFaces(); onPick(x.id); } }, x.face))), mute);
+  document.body.append(faces);
+  faces.querySelector('button').focus({ preventScroll: true });
+}
+document.addEventListener('pointerdown', (e) => { if (faces && !faces.contains(e.target) && !e.target.closest?.('.react')) closeFaces(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeFaces(); });
+
+/** Mostra la faccina sul posto di chi reagisce. name serve se il tavolo non si vede. */
+export function showFace(root, { p, r }, me, name) {
+  const reaction = REACTIONS.find((x) => x.id === r);
+  if (!reaction || document.hidden) return;
+  const place = p === me ? root.querySelector('.mine') : root.querySelector(`[data-seat="${p}"]`);
+  const at = place?.getBoundingClientRect();
+  document.querySelector(`.bubble[data-p="${p}"]`)?.remove();
+  const bubble = h('div.bubble', { role: 'status', 'data-p': p, 'aria-label': `${name}: ${reaction.name}` }, h('span', {}, reaction.face), !at && h('b', {}, name));
+  const x = at ? (p === me ? at.right - 52 : at.left + at.width / 2) : innerWidth / 2;
+  const y = at ? (p === me ? at.top + 52 : at.top + at.height / 2) : innerHeight * 0.3;
+  bubble.style.left = `${Math.min(innerWidth - 36, Math.max(36, x))}px`;
+  bubble.style.top = `${y}px`;
+  document.body.append(bubble);
+  setTimeout(() => bubble.remove(), SHOW_MS);
+}
+
+export function playVoice(clip) { playClip(decode(clip), RATE); }
+
+/** Finestra "Le tue reazioni": ascolta, registra, cancella. Restituisce contenuto e funzione di chiusura. */
+export function voicesContent() {
+  let taking = null; // registrazione in corso
+  const note = h('p.note-line', { role: 'status' });
+  const say = (text) => { note.textContent = text; if (text) note.scrollIntoView({ block: 'nearest' }); };
+  const listEl = h('ul.voices-list', {});
+  const draw = () => listEl.replaceChildren(...REACTIONS.map((x) => {
+    const own = voiceOf(x.id);
+    const busy = taking?.id === x.id;
+    return h('li', { class: busy ? (taking.live ? 'live' : 'wait') : '' }, h('span.big', { 'aria-hidden': 'true' }, x.face),
+      h('span.what', {}, h('b', {}, x.name), h('span', {}, busy ? (taking.live ? 'Parla adesso…' : 'Un attimo…') : own ? 'La tua voce' : 'Suono pronto')),
+      !busy && h('button.round', { type: 'button', 'aria-label': `Ascolta ${x.name}`, disabled: !!taking, onclick: () => { if (!isOn()) { say('I suoni sono spenti: accendili dall’icona durante la partita.'); return; } if (own) playVoice(own); else sound(x.id); } }, suitIcon(0, ICON.play)),
+      !busy && own && h('button.round', { type: 'button', 'aria-label': `Cancella la registrazione di ${x.name}`, disabled: !!taking, onclick: () => { dropVoice(x.id); say('Registrazione cancellata: torna il suono del gioco.'); draw(); } }, suitIcon(0, ICON.bin)),
+      busy ? h('button.round.rec', { type: 'button', 'aria-label': 'Ferma', onclick: () => taking.stop() }, suitIcon(0, ICON.stop))
+        : h('button.round.rec', { type: 'button', 'aria-label': own ? `Registra di nuovo ${x.name}` : `Registra ${x.name}`, disabled: !!taking, onclick: () => take(x) }, suitIcon(0, ICON.mic)));
+  }));
+  async function take(x) {
+    say('');
+    const job = recordVoice(() => { if (taking) { taking.live = true; draw(); } });
+    taking = { id: x.id, live: false, stop: job.stop, cancel: job.cancel };
+    draw();
+    try {
+      const clip = await job.done;
+      if (clip) say(saveVoice(x.id, clip) ? 'Salvata. Riascoltala con il triangolo.' : 'La memoria del telefono è piena: non riesco a salvarla.');
+      if (clip) playVoice(clip);
+    } catch (e) { say(micError(e)); }
+    taking = null;
+    draw();
+  }
+  draw();
+  return {
+    content: [h('h2', {}, 'Le tue reazioni'), h('p', {}, `In partita le mandi dalla faccina in alto. Puoi usare i suoni del gioco oppure registrare la tua voce, fino a ${MAX_MS / 1000} secondi.`),
+      listEl, note, h('p.fine', {}, 'Le registrazioni restano su questo telefono. Quando usi una reazione, la sentono tutti nella stanza.')],
+    close: () => taking?.cancel(),
+  };
 }

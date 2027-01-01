@@ -4,6 +4,7 @@ import { createGame, applyMove, legalMoves, viewFor, autoMove, rank, decksFor, m
 import { autoPlay, botMove } from '../js/bot.js';
 import { AWARDS, awardsFor } from '../js/awards.js';
 import { DEAL, TIPS, guideGame, nextTip } from '../js/guide.js';
+import { decode, encode, isClip, MAX_MS, RATE, tidy } from '../js/clip.js';
 import { readFileSync } from 'node:fs';
 
 const C = (r, s = 0, d = 0) => d * 52 + s * 13 + r - 2;
@@ -288,7 +289,7 @@ test('contatori per i premi: giusti e mai visibili agli altri', () => {
   set(0, [c(2), c(10), c(3)]); set(1, [c(3, 1), c(4, 1), c(5, 1)]);
   applyMove(g, 0, { t: 'play', cards: [c(2)] });      // pesca il 10 di quadri
   applyMove(g, 0, { t: 'play', cards: [c(10), c(10, 1)] });
-  assert.deepEqual(g.players[0].stats, { taken: 0, tens: 2, twos: 1, risks: 0, fails: 0, adds: 0 });
+  assert.deepEqual(g.players[0].stats, { taken: 0, tens: 2, twos: 1, risks: 0, fails: 0, adds: 0, burned: 2, set: 2, aces: 0, blinds: 0, peak: 0, copies: 0, spite: 0 });
   g.pile = [c(8)]; g.deck = [c(3, 2), c(9, 2)]; g.turn = 1;
   applyMove(g, 1, { t: 'risk' });                     // 9: va bene
   assert.equal(g.players[1].stats.risks, 1);
@@ -298,15 +299,60 @@ test('contatori per i premi: giusti e mai visibili agli altri', () => {
   assert.ok(!JSON.stringify(viewFor(g, 0)).includes('stats'));
 });
 
-test('premi: soglie, parità, persone diverse e partite vecchie', () => {
-  const p = (o) => ({ stats: { taken: 0, tens: 0, twos: 0, risks: 0, fails: 0, adds: 0, ...o } });
-  assert.deepEqual(awardsFor([p({ taken: 7, tens: 1 }), p({})]), []);
+test('premi: soglie, parità, massimo due a testa e partite vecchie', () => {
+  const p = (o, place = 0) => ({ place, stats: { taken: 1, tens: 0, twos: 0, risks: 0, fails: 0, adds: 0, ...o } });
+  const ids = (list) => awardsFor(list).map((a) => a.id);
+  assert.deepEqual(ids([p({ taken: 11, tens: 1 }), p({})]), []);
   assert.deepEqual(awardsFor([p({ tens: 3 }), p({ tens: 3 }), p({ twos: 2 })]), [{ id: 'time', p: 2, n: 2 }]);
   const all = awardsFor([p({ taken: 40, tens: 4, twos: 4 }), p({ adds: 2 }), p({ risks: 2 })]);
-  assert.deepEqual(all.map((a) => a.p).sort(), [0, 1, 2]);
-  assert.equal(awardsFor([p({ taken: 40, tens: 4, twos: 4, fails: 5 }), p({})]).length, 3);
-  assert.deepEqual(awardsFor([p({ tens: 5 }), {}]), []);
-  assert.equal(Object.keys(AWARDS).length, 6);
+  assert.deepEqual([...new Set(all.map((a) => a.p))].sort(), [0, 1, 2]);
+  assert.equal(ids([p({ taken: 40, tens: 4, twos: 4, fails: 5 }), p({})]).length, 2);
+  assert.deepEqual(ids([p({ taken: 0 }, 1), p({}, 2)]), ['clean']);
+  assert.deepEqual(ids([p({ taken: 0 }, 1), p({ taken: 0 }, 2)]), []);
+  assert.deepEqual(ids([p({ taken: 0 }), p({}, 1)]), []); // non è arrivato sul podio
+  assert.deepEqual(ids([p({ peak: 15 }, 2), p({ peak: 9 }, 1)]), ['comeback']);
+  assert.deepEqual(ids([p({ tens: 5 }), {}]), []);
+  assert.equal(Object.keys(AWARDS).length, 14);
+  for (const a of Object.values(AWARDS)) assert.ok(a.title && a.how && a.why(3));
+});
+
+test('contatori nuovi: bruciate, tris, assi, coperte, mano più grande, stesso valore, dispetti', () => {
+  const c = (r, s = 0) => s * 13 + r - 2;
+  const g = createGame(['a', 'b']);
+  g.players.forEach((x) => { x.ready = true; });
+  const turn = (i, o, pile) => Object.assign(g, { phase: 'play', turn: i, chain: null, pile, deck: [] }) && Object.assign(g.players[i], { up: [c(3), c(4), c(5)], down: [c(6), c(7), c(8)], ...o });
+  const s = (i) => g.players[i].stats;
+  turn(0, { hand: [c(10), c(3, 1)] }, [c(3), c(4), c(5), c(6)]);
+  applyMove(g, 0, { t: 'play', cards: [c(10)] });
+  assert.equal(s(0).burned, 4);
+  turn(0, { hand: [c(14), c(14, 1), c(14, 2), c(3, 1)] }, [c(14, 3)]);
+  applyMove(g, 0, { t: 'play', cards: [c(14), c(14, 1), c(14, 2)] });
+  assert.deepEqual([s(0).set, s(0).aces, s(0).copies], [3, 3, 1]);
+  turn(1, { hand: [c(3, 2)] }, g.pile);
+  applyMove(g, 1, { t: 'take' });
+  assert.deepEqual([s(0).spite, s(1).peak, s(1).taken], [1, 5, 4]);
+  turn(1, { hand: [], up: [null, null, null] }, [c(3)]);
+  applyMove(g, 1, { t: 'blind', slot: 0 });
+  assert.equal(s(1).blinds, 1);
+  delete g.players[1].stats; turn(1, { hand: [c(9), c(3, 3)] }, [c(9, 1)]); // partita salvata da una versione vecchia
+  applyMove(g, 1, { t: 'play', cards: [c(9)] });
+});
+
+test('Pronto si può annullare finché manca qualcuno', () => {
+  const g = createGame(['a', 'b', 'c']);
+  const before = [...g.players[0].up];
+  assert.throws(() => applyMove(g, 0, { t: 'unready' }));
+  applyMove(g, 0, { t: 'ready' });
+  applyMove(g, 1, { t: 'ready' });
+  applyMove(g, 0, { t: 'unready' });
+  applyMove(g, 0, { t: 'swap', up: g.players[0].up[0], hand: g.players[0].hand[0] });
+  applyMove(g, 0, { t: 'unswap' });
+  assert.deepEqual(g.players[0].up, before);
+  applyMove(g, 2, { t: 'ready' });
+  assert.equal(g.phase, 'swap');
+  applyMove(g, 0, { t: 'ready' });
+  assert.equal(g.phase, 'play');
+  assert.throws(() => applyMove(g, 1, { t: 'unready' }), /appena iniziata/);
 });
 
 test('partita guidata: seguendo i suggerimenti compaiono tutti e si vince; giocando a caso finisce sempre', () => {
@@ -346,4 +392,23 @@ test('il numero di versione è lo stesso nella pagina e nella copia salvata', ()
   const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
   assert.equal(read('js/update.js').match(/BUILD = (\d+)/)[1], read('sw.js').match(/nove-carte-v(\d+)'/)[1]);
   for (const f of read('js/app.js').matchAll(/from '\.\/(\w+)\.js'/g)) assert.ok(read('sw.js').includes(`js/${f[1]}.js`), f[1]);
+});
+
+test('registrazioni: piccole, fedeli, senza silenzi ai bordi e a volume uniforme', () => {
+  const rate = 48000;
+  const input = Float32Array.from({ length: rate * 5 }, (_, i) => (i < rate * 0.5 || i > rate * 1.5 ? 0 : 0.1 * Math.sin((2 * Math.PI * 440 * i) / rate)));
+  const voice = tidy(input, rate);
+  assert.ok(Math.abs(voice.length / RATE - 1.1) < 0.1, `durata ${voice.length / RATE}`);
+  assert.ok(Math.abs(Math.max(...voice) - 0.92) < 0.02);
+  const text = encode(voice);
+  assert.ok(isClip(text));
+  const back = decode(text);
+  let noise = 0, signal = 0;
+  for (let i = 0; i < voice.length; i++) { noise += (back[i] - voice[i]) ** 2; signal += voice[i] ** 2; }
+  assert.ok(10 * Math.log10(signal / noise) > 20, 'rumore troppo alto');
+  const long = tidy(Float32Array.from({ length: rate * 9 }, () => Math.random() - 0.5), rate);
+  assert.equal(long.length, (RATE * MAX_MS) / 1000);
+  assert.ok(isClip(encode(long)) && encode(long).length < 25000);
+  assert.equal(tidy(new Float32Array(rate), rate), null);
+  for (const bad of ['', 'a'.repeat(40000), '<b>', null, 3]) assert.ok(!isClip(bad));
 });

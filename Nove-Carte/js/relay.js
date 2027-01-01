@@ -28,8 +28,8 @@ function packet(type, ...parts) {
 }
 
 class Link {
-  constructor(url, topic, onMessage, onStatus) {
-    Object.assign(this, { url, topic, onMessage, onStatus, ready: false, closed: false, failures: 0 });
+  constructor(url, topics, onMessage, onStatus) {
+    Object.assign(this, { url, topics, onMessage, onStatus, ready: false, closed: false, failures: 0 });
     this.open();
   }
 
@@ -87,7 +87,7 @@ class Link {
     const type = first >> 4;
     if (type === 2) { // CONNACK
       if (body[1] !== 0) { this.again(); return; }
-      this.send(packet(0x82, [0, 1], str(this.topic), [0]));
+      this.send(packet(0x82, [0, 1], ...this.topics.flatMap((t) => [str(t), [0]])));
     } else if (type === 9) { // SUBACK
       if (body[2] === 128) { this.again(); return; }
       this.ready = true;
@@ -95,7 +95,7 @@ class Link {
       this.onStatus();
     } else if (type === 3) { // PUBLISH
       const start = 2 + (body[0] << 8 | body[1]) + (first & 6 ? 2 : 0);
-      this.onMessage(dec.decode(body.subarray(start)));
+      this.onMessage(dec.decode(body.subarray(start)), dec.decode(body.subarray(2, 2 + (body[0] << 8 | body[1]))));
     }
   }
 
@@ -123,10 +123,10 @@ class Link {
 }
 
 export class Relay {
-  /** onMessage(testo), onStatus(server collegati) */
-  constructor(servers, topic, { onMessage, onStatus }) {
+  /** onMessage(testo, canale), onStatus(server collegati) */
+  constructor(servers, topics, { onMessage, onStatus }) {
     this.total = servers.length;
-    this.links = servers.map((url) => new Link(url, topic, onMessage, () => { if (!this.closed) onStatus(this.count); }));
+    this.links = servers.map((url) => new Link(url, topics, onMessage, () => { if (!this.closed) onStatus(this.count); }));
     this.last = Date.now();
     this.timer = setInterval(() => {
       const now = Date.now();
@@ -183,4 +183,11 @@ export async function unseal(key, text) {
 export async function topicFor(code) {
   const hash = await crypto.subtle.digest('SHA-256', enc.encode('nove-carte|' + code));
   return 'nove-carte/' + Array.from(new Uint8Array(hash).slice(0, 12), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Chiave comune della stanza per le voci: 32 cifre esadecimali scelte dal banco. */
+export const voiceKey = (raw) => crypto.subtle.importKey('raw', Uint8Array.from(raw.match(/../g), (x) => parseInt(x, 16)), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+export async function fingerprint(text) {
+  const hash = await crypto.subtle.digest('SHA-256', enc.encode(text));
+  return Array.from(new Uint8Array(hash).slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
 }
