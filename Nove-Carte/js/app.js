@@ -1,11 +1,12 @@
 import { Host, Guest, store, cleanCode, cleanName, CODE_LENGTH } from './net.js';
-import { h, renderHome, renderLobby, renderTable, renderEnd, renderGuideEnd, renderReading, renderWaiting, closeFaces, openFaces, playVoice, showFace, voicesContent, resetTable, rulesContent, standingsTable, hideBanner, closeQr, colorHelp } from './ui.js';
+import { h, renderHome, renderLobby, renderTable, renderEnd, renderGuideEnd, renderReading, renderWaiting, closeFaces, openFaces, playVoice, showFace, voicesContent, collectionContent, partyTime, closeParty, resetTable, rulesContent, standingsTable, hideBanner, closeQr, colorHelp } from './ui.js';
 import { watchUpdates } from './update.js';
 import { voiceOf, voicesOff } from './voice.js';
 import { startScan } from './scan.js';
 import { stopFx } from './fx.js';
 import { rank } from './engine.js';
 import { play as sound } from './sound.js';
+import { keepBadges, myBadges } from './collection.js';
 import { isClip } from './clip.js';
 import { record, standings, clearScores } from './scores.js';
 
@@ -68,17 +69,18 @@ function showLink(ok, info) {
 
 const events = {
   state(s) {
+    keepBadges(s.stage === 'lobby' ? s.members.find((m) => m.id === s.you)?.total : s.view.total);
     const started = s.stage === 'game' && state?.stage !== 'game';
     if (started) resetTable();
     if (s.stage === 'game' && s.view.phase === 'end') {
       record(s.view);
       // Prima si vede l'ultima carta sul tavolo, poi la premiazione.
-      if (state?.stage === 'game' && state.view.phase === 'play') { lastCard = true; endTimer = setTimeout(() => { lastCard = false; draw(); }, rank(s.view.log.at(-1)?.cards?.[0] ?? 0) === 10 ? 2100 : 1500); }
+      if (state?.stage === 'game' && state.view.phase === 'play') { lastCard = true; endTimer = setTimeout(() => { lastCard = false; draw(); }, Math.max(rank(s.view.log.at(-1)?.cards?.[0] ?? 0) === 10 ? 2100 : 1500, partyTime(s.view))); }
     } else { clearTimeout(endTimer); lastCard = false; }
     state = s;
     draw();
     const mine = s.stage === 'game' && s.view.phase === 'play' && (s.view.turn === s.view.me || s.view.legal.add.length > 0);
-    if (mine && !wasMyTurn) { navigator.vibrate?.(60); sound('turn', 520); } // dopo il suono della carta
+    if (mine && !wasMyTurn) { navigator.vibrate?.(60); sound('turn', 520 + (s.view.log.at(-1)?.place === 1 ? partyTime(s.view) : 0)); } // dopo il suono della carta
     wasMyTurn = mine;
     keepAwake();
   },
@@ -117,6 +119,7 @@ function end() {
   lastCard = false;
   stopFx();
   hideBanner();
+  closeParty();
   closeQr();
   serverText = CONNECTING;
   linkBox.hidden = true;
@@ -175,6 +178,9 @@ const act = {
     if (clip) playVoice(clip); else sound(r);
     session.sendReaction(r, clip);
   },
+  /** La festa per il primo posto è finita o è stata chiusa: se la partita è finita si va al podio. */
+  partyOver() { if (lastCard) { clearTimeout(endTimer); lastCard = false; draw(); } },
+  badges(total = myBadges(), name = null) { openDialog(collectionContent(total, name), [['Chiudi', 'main']]); },
   voices() {
     const { content, close } = voicesContent();
     openDialog(content, [['Fatto', 'main']]);

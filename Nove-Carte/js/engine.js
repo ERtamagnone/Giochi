@@ -36,7 +36,7 @@ export function createGame(names, { decks, rnd = randomInt } = {}) {
     const down = deck.splice(-3);
     const up = deck.splice(-3);
     const hand = deck.splice(-3);
-    return { name, down, up, hand, dealt: { up: [...up], hand: [...hand] }, ready: false, place: 0, stats: { taken: 0, tens: 0, twos: 0, risks: 0, fails: 0, adds: 0, burned: 0, set: 0, aces: 0, blinds: 0, peak: 0, copies: 0, spite: 0 } };
+    return { name, down, up, hand, dealt: { up: [...up], hand: [...hand] }, ready: false, place: 0, stats: {} };
   });
   return {
     id: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join(''),
@@ -104,7 +104,11 @@ function tallyPower(p, cards) {
   if (rank(cards[0]) === 10) tally(p, 'tens', cards.length);
   if (rank(cards[0]) === 2) tally(p, 'twos', cards.length);
   if (rank(cards[0]) === 14) tally(p, 'aces', cards.length);
+  if (rank(cards[0]) > 10 && rank(cards[0]) < 14) tally(p, 'court', cards.length);
+  if (rank(cards[0]) > 2 && rank(cards[0]) < 6) tally(p, 'small', cards.length);
 }
+/** Il primo che resta senza carte in mano, a mazzo finito. */
+function tallySprint(g, p) { if (!p.hand.length && !g.sprint) { g.sprint = true; tally(p, 'sprint'); } }
 
 function nextTurn(g) {
   g.again = false;
@@ -120,12 +124,23 @@ function putDown(g, i, cards, from, slot) {
   if (r === 10) tallyMax(p, 'burned', g.pile.length);
   else if (r !== 2 && r === topRank(g)) tally(p, 'copies');
   if (from === 'down') tally(p, 'blinds');
+  if (from === 'down' && (r === 2 || r === 10)) tally(p, 'treasure');
+  if (p.stats) {
+    if (r === 10 && p.stats.last === 2) tally(p, 'combo');
+    p.stats.last = r;      // ultima carta giocata
+    p.stats.back = p.stats.sore; // prima giocata dopo una raccolta
+    p.stats.sore = false;  // ha raccolto nel turno precedente
+    tally(p, 'run');       // giocate di fila, fino alla prossima raccolta
+    tallyMax(p, 'streak', p.stats.run);
+  }
   g.by = i; // chi ha messo l'ultima carta sul tavolo
   g.pile.push(...cards);
   if (r === 10) g.burned.push(...g.pile.splice(0));
   const drawn = refill(g, p);
   const done = !p.hand.length && !left(p.up).length && !left(p.down).length;
   if (done) p.place = ++g.placed;
+  if (done && r === 10) tally(p, 'finale');
+  tallySprint(g, p);
   // stage: ha appena finito la mano (tocca alle scoperte) o le scoperte (tocca alle coperte)
   const now = sourceOf(p);
   const stage = !done && from !== 'deck' && now !== from && now !== 'hand' ? now : undefined;
@@ -146,7 +161,16 @@ function takePile(g, i, extra, kind, slot) {
   const count = g.pile.length;
   tally(g.players[i], 'taken', count + extra.length);
   if (extra.length) tally(g.players[i], 'fails');
-  if (g.by !== i) tally(g.players[g.by], 'spite');
+  tallyMax(g.players[i], 'heap', count + extra.length);
+  const mine = g.players[i].stats, other = g.by !== i && g.players[g.by]?.stats;
+  if (mine) {
+    if (mine.sore) tally(g.players[i], 'double');
+    Object.assign(mine, { sore: true, run: 0, last: 0 });
+  }
+  if (other) {
+    tally(g.players[g.by], 'spite');
+    if (other.back) tally(g.players[g.by], 'revenge');
+  }
   g.players[i].hand.push(...g.pile.splice(0), ...extra);
   tallyMax(g.players[i], 'peak', g.players[i].hand.length);
   addLog(g, { k: kind, p: i, cards: extra, count, slot });
@@ -161,6 +185,7 @@ export function applyMove(g, i, move) {
   if (['swap', 'unswap', 'ready', 'unready'].includes(move.t)) {
     if (g.phase !== 'swap') fail('La partita è appena iniziata.');
     if (p.ready !== (move.t === 'unready')) fail(p.ready ? 'Hai già confermato.' : 'Stai già scegliendo.');
+    if (move.t === 'unready' || move.t === 'swap') tally(p, 'swaps');
     if (move.t === 'unready') p.ready = false;
     else if (move.t === 'swap') {
       const u = p.up.indexOf(move.up);
@@ -194,6 +219,7 @@ export function applyMove(g, i, move) {
     tallyPower(p, cards);
     (r === 10 ? g.burned : g.pile).push(...cards);
     const drawn = refill(g, p);
+    tallySprint(g, p);
     const now = sourceOf(p);
     addLog(g, { k: 'play', p: i, cards, from: 'hand', add: true, stage: now === 'hand' ? undefined : now, drew: drawn.length, place: 0 });
     setChain(g, i, drawn, r);
@@ -210,6 +236,7 @@ export function applyMove(g, i, move) {
     if (!cards.every((c) => rank(c) === rank(cards[0]))) fail('Le carte devono avere lo stesso valore.');
     if (cards.some((c) => legal.extra.includes(c)) && !p.hand.every((c) => cards.includes(c))) fail('Prima finisci le carte in mano.');
     start();
+    if (legal.cards.length === 1 && p.hand.length >= 6) tally(p, 'needle');
     p.hand = p.hand.filter((c) => !cards.includes(c));
     p.up = p.up.map((c) => (cards.includes(c) ? null : c));
     putDown(g, i, [...cards], legal.source);

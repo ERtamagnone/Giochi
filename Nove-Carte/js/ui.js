@@ -1,11 +1,11 @@
 // Disegno delle schermate. Non conosce la rete: riceve lo stato e chiama le azioni passate da app.js.
 import { rank, suit } from './engine.js';
 import { MAX_BOTS } from './bot.js';
-import { AWARDS } from './awards.js';
+import { AWARDS, LEVELS, levelOf } from './awards.js';
 import { nextTip } from './guide.js';
 import { dropVoice, micError, muteVoices, REACTIONS, record as recordVoice, saveVoice, voiceOf, voicesOff } from './voice.js';
 import { decode, MAX_MS, RATE } from './clip.js';
-import { animateTable, lastDraw, calm, capture, confetti, dealTable, FLY, moveSelection, stopFx } from './fx.js';
+import { animateTable, BURN, lastDraw, calm, capture, confetti, dealTable, FLY, moveSelection, stopFx } from './fx.js';
 import { isOn, play as sound, playClip, toggle as toggleSound } from './sound.js';
 import { counts, pointsFor } from './scores.js';
 
@@ -93,9 +93,61 @@ const BADGE = {
   clean: 'M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8zM19 15l.9 2.6 2.6.9-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9zM5 15.5l.7 1.8 1.8.7-1.8.7L5 20.5l-.7-1.8-1.8-.7 1.8-.7z',
   comeback: 'M3 17l6-6 4 4 5-5.5V13h3V4h-9v3h3.7L13 10.7l-4-4-8 8z',
   copy: 'M8 2h12v15H8zm2 2v11h8V4zM4 6h2v13h10v2H4z',
-  spite: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM5.5 2 9 5 4.5 8zm13 0L15 5l4.5 3zM7.5 9l3.5 2.2-3.5 1.3zm9 0L13 11.2l3.5 1.3zM7.5 15a5 5 0 0 0 9 0z',
+  sprint: 'M9 1h6v2.2H9zM12 4.2a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM10.8 8v6.4h5.4v-2.3h-3.1V8z',
+  combo: 'M2 4h4.5l6 8-6 8H2l6-8zm9.5 0H16l6 8-6 8h-4.5l6-8z',
+  plain: 'M5 2h14v20H5zm2.3 2.3v15.4h9.4V4.3zM10.9 16.2 8 13.3l1.5-1.5 1.4 1.4 3.7-3.7 1.5 1.5z',
+  heap: 'M1 21 8.5 8l4 6.5 2.5-3.5 8 10zM17 2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM12 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm9 5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',
+  finale: 'M10.9 1h2.2v6h-2.2zm0 16h2.2v6h-2.2zM1 10.9h6v2.2H1zm16 0h6v2.2h-6zM3.4 5 5 3.4l4.2 4.2-1.6 1.6zM14.8 16.4l1.6-1.6 4.2 4.2-1.6 1.6zM19 3.4 20.6 5l-4.2 4.2-1.6-1.6zM7.6 14.8l1.6 1.6L5 20.6 3.4 19zM12 9.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4z',
+  streak: 'M12 1c4 3.2 5.5 7 5 12l3.2 4v4L15 19H9l-5.2 2v-4L7 13c-.5-5 1-8.8 5-12zm0 6a2.2 2.2 0 1 0 0 4.4A2.2 2.2 0 0 0 12 7zM10 20.5h4L12 24z',
+  treasure: 'M5.5 4h13A3.5 3.5 0 0 1 22 7.5V11h-7V9H9v2H2V7.5A3.5 3.5 0 0 1 5.5 4zM2 13h7v3h6v-3h7v7H2zM11 10.8h2v3.4h-2z',
+  court: 'M6.5 3h11l1.8 5.2H4.7zM2.5 10h4.7l3.3 10zm6.8 0h5.4L12 19.5zM16.8 10h4.7l-8 10z',
+  small: 'M12 1.8a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM12 8.2a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zM12 14a4.1 4.3 0 1 0 0 8.6 4.1 4.3 0 0 0 0-8.6zM3.5 6.2l6 3.4-.8 1.5-6-3.4zm17 0 .8 1.5-6 3.4-.8-1.5zM2.5 11.8H9v1.7H2.5zm12.5 0h6.5v1.7H15zM8.3 14l1 1.4-5.3 4-1-1.4zm7.4 0 5.3 4-1 1.4-5.3-4z',
+  revenge: 'M9.5 3v5H15a6.5 6.5 0 0 1 0 13H6v-3.2h9a3.3 3.3 0 0 0 0-6.6H9.5v5L2 9.6z',
+  needle: 'M21.8 2.2a3.6 3.6 0 0 0-5.1 0L13.5 5.4 2 22 18.6 10.5l3.2-3.2a3.6 3.6 0 0 0 0-5.1zM20.3 3.7a1.3 1.3 0 0 1 0 1.8l-2.4 2.4-1.8-1.8 2.4-2.4a1.3 1.3 0 0 1 1.8 0z',
+  double: 'M4.5 2h5.4L9 14.5H5.4zm9.6 0h5.4l-.9 12.5H15zM7.2 17a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zm9.6 0a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
+  nearly: 'M5 2h14v20H5zm2.3 2.3v15.4h9.4V4.3zM9.5 8l2.6-1.8h1.5v11.3h-2.3V9.3l-1.8 1.1z',
+  dither: 'M7 2v4h15v3.2H7v4L1 7.6zm10 8.8v4H2V18h15v4l6-5.6z',
+  spite: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM5.5 2 9 5 4.5 8zm13 0L15 5l4.5 3zM7.5 9v3.5L11 11.2zm9 0L13 11.2l3.5 1.3zM7.5 15a5 5 0 0 0 9 0z',
 };
 const badge = (id, n) => h('span.badge', { class: id, role: 'img', 'aria-label': AWARDS[id].title + (n > 1 ? `, ${n} volte` : ''), title: AWARDS[id].title }, suitIcon(0, BADGE[id]), n > 1 && h('i', {}, n));
+/* Cornici della raccolta: una forma e un materiale per livello, riconoscibili anche da piccole. */
+const ring = (points, radius) => Array.from({ length: points }, (_, i) => { const a = (i / points) * 2 * Math.PI, q = radius(a, i) * 50; return `${(50 + q * Math.sin(a)).toFixed(1)}% ${(50 - q * Math.cos(a)).toFixed(1)}%`; }).join(',');
+const SHAPES = ['',
+  ring(11, (a, i) => [0.95, 0.88, 0.97, 0.9, 0.96, 0.87, 0.94, 0.98, 0.88, 0.96, 0.9][i]), // legno tagliato alla buona
+  ring(60, () => 0.94),
+  ring(96, (a) => 0.92 + 0.05 * Math.cos(a * 10)),
+  ring(96, (a) => 0.88 + 0.11 * Math.abs(Math.cos(a * 4)) ** 0.6),
+  ring(40, (a, i) => (i % 2 ? 0.83 : 1)),
+].map((points) => `polygon(${points})`);
+const framed = (id, n) => h('span.framed', { class: `lv${levelOf(n)}`, role: 'img', 'aria-label': `${AWARDS[id].title}, ${LEVELS[levelOf(n) - 1].title}, ${n === 1 ? 'una volta' : `${n} volte`}` },
+  h('span.rim', { style: { 'clip-path': SHAPES[levelOf(n)] } }), badge(id));
+/** La raccolta dal livello più alto. */
+const ranked = (total) => Object.entries(total || {}).filter(([id, n]) => AWARDS[id] && levelOf(n)).sort((a, b) => levelOf(b[1]) - levelOf(a[1]) || b[1] - a[1]);
+
+/** Nella stanza d'attesa: i badge migliori di una persona. Un tocco apre la raccolta. */
+function showcase(m, mine, act) {
+  const all = ranked(m.total);
+  return all.length > 0 && h('button.showcase', { type: 'button', 'aria-label': `Raccolta di ${m.name}: ${all.length} badge`, onclick: () => act.badges(m.total, mine ? null : m.name) },
+    all.slice(0, 4).map(([id, n]) => framed(id, n)), all.length > 4 && h('span.more', {}, `+${all.length - 4}`));
+}
+
+/** name: di chi è la raccolta; null se è la mia. */
+export function collectionContent(total, name) {
+  const own = ranked(total);
+  const missing = Object.keys(AWARDS).filter((id) => !own.some(([x]) => x === id));
+  const all = Object.keys(AWARDS).length;
+  const next = (n) => { const l = LEVELS[levelOf(n)]; return l ? `ancora ${l.times - n} per ${l.title}` : 'livello massimo'; };
+  return [h('h2', {}, name ? `I badge di ${name}` : 'I tuoi badge'),
+    h('p', {}, h('b', {}, `${own.length} su ${all}. `), 'Ogni volta che riprendi lo stesso badge, la sua cornice migliora.'),
+    h('ol.levels', { 'aria-label': 'Livelli' }, LEVELS.map((l, i) => h('li', {}, h('span.framed', { class: `lv${i + 1}` }, h('span.rim', { style: { 'clip-path': SHAPES[i + 1] } }), h('span.badge.blank', {}, `×${l.times}`)), l.title))),
+    own.length > 0 && h('ul.collection', {}, own.map(([id, n]) => h('li', {}, framed(id, n),
+      h('div', {}, h('b', {}, AWARDS[id].title), h('p.level', {}, h('b', {}, LEVELS[levelOf(n) - 1].title), ` · ${n === 1 ? 'preso una volta' : `preso ${n} volte`}`), h('p', {}, `${next(n)[0].toUpperCase()}${next(n).slice(1)}`))))),
+    missing.length > 0 && h('h3', {}, own.length ? 'Ancora da prendere' : 'Tutti da prendere'),
+    missing.length > 0 && h('ul.collection.missing', {}, missing.map((id) => h('li', {}, badge(id), h('div', {}, h('b', {}, AWARDS[id].title), h('p', {}, `${AWARDS[id].how[0].toUpperCase()}${AWARDS[id].how.slice(1)}`))))),
+    h('p.fine', {}, name ? 'Contano le partite fra persone.' : 'Contano le partite fra persone, non quelle da soli contro i bot. La raccolta resta su questo telefono: installa l’app per non rischiare di perderla.'),
+  ].filter(Boolean);
+}
+
 /** Badge vinti nella stanza, i più ripetuti per primi. */
 const badges = (won, max = 6) => {
   const list = Object.entries(won || {}).filter(([id]) => AWARDS[id]).sort((a, b) => b[1] - a[1]).slice(0, max);
@@ -120,7 +172,7 @@ function news(v) {
   let text = e.from === 'deck' ? `${who} ${has} rischiato: ${cardName(e.cards[0])}, va bene!`
     : e.from === 'down' ? `${who} ${has} scoperto ${cardName(e.cards[0])}`
       : `${who} ${has} giocato ${e.cards.length > 1 ? e.cards.length + ' × ' : ''}${NAME[r]}`;
-  if (e.place) return `${text} e finisce ${ORD[e.place]}!`;
+  if (e.place) return `${text} e ${mine ? 'finisci' : 'finisce'} ${ORD[e.place]}!`;
   if (r === 10) text += '. Carte eliminate';
   if (r === 2) text += '. Scala azzerata';
   return text;
@@ -149,12 +201,13 @@ function guideTip(v) {
 }
 
 export function resetTable() {
-  closeQr(); picked = []; swapUp = swapHand = null; shownSeq = -1; shownView = null; handScroll = 0; stopFx(); hideBanner(); }
+  closeQr(); picked = []; swapUp = swapHand = null; shownSeq = -1; shownView = null; handScroll = 0; stopFx(); hideBanner(); closeParty(); }
 
 function seat(v, i, state, act) {
   const p = v.players[i];
   let body;
-  if (p.place) body = h('div.note', {}, `Finito ${ORD[p.place]}`);
+  if (p.place === 1) body = h('div.note.first', {}, crown(), '1° posto');
+  else if (p.place) body = h('div.note', {}, `Finito ${ORD[p.place]}`);
   else if (!p.online && !p.auto && state.host && v.phase === 'play' && v.turn === i) {
     body = h('button.note.link', { type: 'button', onclick: () => act.auto(i) }, 'Sostituisci');
   } else {
@@ -162,7 +215,7 @@ function seat(v, i, state, act) {
   }
   const mark = v.phase === 'swap' && p.ready ? '✓' : p.auto ? 'auto' : !p.online ? 'off' : '';
   return h('section.seat', {
-    class: [v.phase === 'play' && v.turn === i && 'turn', !p.online && 'offline'].filter(Boolean).join(' '),
+    class: [v.phase === 'play' && v.turn === i && 'turn', p.place === 1 && 'winner', !p.online && 'offline'].filter(Boolean).join(' '),
     'data-seat': i, 'aria-label': `${p.name}, ${cards(p.hand)} in mano`,
   }, h('span.who', {}, p.bot && botIcon(), p.name), !p.place && h('span.count', { title: 'Carte in mano', class: mark === '✓' ? 'ok' : mark ? 'away' : '' }, handCount(p.hand), mark === '✓' ? h('i', {}, mark) : mark && h('i', { role: 'img', 'aria-label': mark === 'auto' ? 'gioca da solo' : 'scollegato' }, mark === 'auto' ? botIcon() : suitIcon(0, ICON.off))), body, v.phase === 'play' && badges(p.badges, 3));
 }
@@ -267,7 +320,7 @@ function mySide(v, act, redraw, starting) {
     return card(c, { ...handProps(c), style: { '--rot': `${off * 2.4}deg`, '--drop': `${off * off * 1.3}px` } });
   };
   const hand = h('div.hand', { class: fan ? 'fanned' : '', style: { '--gaps': Math.max(1, v.hand.length - 1) }, onscroll: (e) => { handScroll = e.currentTarget.scrollLeft; } },
-    me.place > 0 ? h('p.empty-hand', {}, `Hai finito le carte: sei ${ORD[me.place]}!`)
+    me.place > 0 ? h('p.empty-hand', {}, me.place === 1 && crown(), me.place === 1 ? 'Hai vinto!' : `Hai finito le carte: sei ${ORD[me.place]}!`)
       : fan ? sorted.flat().map(held) : sorted.map((g) => h('div.group', {}, g.map((c) => card(c, handProps(c))))));
 
   const myTurn = v.phase === 'play' && v.turn === v.me;
@@ -310,12 +363,55 @@ function mySide(v, act, redraw, starting) {
     hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
 }
 
-/** Avvisa tutti quando qualcuno finisce la mano, le scoperte o tutte le carte, e quando finisce il mazzo. */
+/* ---------- Festa per chi finisce per primo, su tutti i telefoni ---------- */
+
+const crown = () => suitIcon(0, 'M2 6.5 7 11l5-8 5 8 5-4.5L20 18H4zM4 19.5h16V22H4z');
+const PARTY_MS = 3000;
+let party = null;      // { box, timer, done }
+let fanfare = null;    // partita di cui si è già sentita la fanfara
+const partyWait = (e) => (calm.matches ? 300 : e?.k === 'play' && rank(e.cards[0]) === 10 ? FLY + BURN + 100 : FLY + 160);
+/** Millisecondi da ora alla fine della festa, se l'ultima giocata la fa partire. */
+export const partyTime = (v) => { const e = v.log[v.log.length - 1]; return e?.place === 1 ? partyWait(e) + PARTY_MS : 0; };
+
+export function closeParty() {
+  if (!party) return;
+  const { box, timer, done } = party;
+  party = null;
+  clearTimeout(timer);
+  box?.classList.add('leaving');
+  setTimeout(() => box?.remove(), 220);
+  if (box) done?.();
+}
+
+function celebrate(v, e, done) {
+  closeParty();
+  const champ = v.players.find((p) => p.place === 1);
+  const mine = champ === v.players[v.me];
+  const more = v.phase === 'play';
+  const show = () => {
+    const rain = calm.matches ? [] : Array.from({ length: 70 }, (_, i) => h('i', { class: 'drop', style: { '--x': `${Math.random() * 100}%`, '--c': ['#f4b73b', '#ff6b4a', '#4fd8ff', '#9b7bff', '#fbf4e4'][i % 5], '--t': `${1500 + Math.random() * 1300}ms`, '--d': `${Math.random() * 900}ms`, '--sway': `${Math.random() * 90 - 45}px`, '--spin': `${Math.random() * 1400 - 700}deg` } }));
+    const box = h('div.party-time', { role: 'alert', class: mine ? 'mine-won' : '', onclick: closeParty },
+      h('div.rays', { 'aria-hidden': 'true' }), ...rain,
+      h('div.champion', {}, h('div.crown', { 'aria-hidden': 'true' }, crown()),
+        h('strong', { class: champ.name.length > 9 && !mine ? 'long' : '' }, mine ? 'Hai vinto!' : champ.name), !mine && h('b', {}, 'vince!'),
+        h('p', {}, mine ? 'Hai finito tutte le carte prima degli altri' : 'Ha finito tutte le carte prima degli altri'),
+        more && h('p.still', {}, mine ? 'Gli altri giocano ancora per il 2° posto' : 'Si gioca ancora per il 2° posto')));
+    document.body.append(box);
+    party.box = box;
+    party.timer = setTimeout(closeParty, PARTY_MS);
+    fanfare = v.id;
+    sound('win');
+    navigator.vibrate?.(mine ? [80, 60, 80, 60, 200] : 80);
+  };
+  party = { timer: setTimeout(show, partyWait(e)), done };
+}
+
 let bannerTimer;
+/** Avvisa tutti quando qualcuno finisce la mano, le scoperte o arriva secondo o terzo, e quando finisce il mazzo. */
 function announce(root, v, e, emptied) {
   const line = root.querySelector('.news'); // nella partita guidata può esserci un suggerimento, che non va coperto
   if (!line) return;
-  if (e?.stage || e?.place) announcePlayer(line, v, e);
+  if (e?.stage || e?.place > 1) announcePlayer(line, v, e);
   else if (emptied) banner(line, 'drained', 'Mazzo finito!', 'Da ora non si pesca più', lastDraw(e) + 260);
 }
 function announcePlayer(line, v, e) {
@@ -372,6 +468,7 @@ export function renderTable(root, state, act) {
   const emptied = arrived && before && shownView?.id === v.id && shownView.deck > 0 && !v.deck && v.phase === 'play';
   const playing = (x) => x?.phase === 'play' && x.turn === x.me;
   const starting = arrived && playing(v) && !playing(shownView);
+  const won = arrived && before && shownView?.id === v.id && !shownView.players.some((p) => p.place === 1) && v.players.some((p) => p.place === 1);
   if (arrived) { shownView = v; shownSeq = last ? last.n : shownSeq; }
   const [mine, hand] = mySide(v, act, redraw, starting);
   const rivals = v.players.length - 1;
@@ -387,6 +484,7 @@ export function renderTable(root, state, act) {
     (state.guide && guideTip(v)) || h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Scegli le tue carte scoperte' : news(v)), mine));
   hand.scrollLeft = handScroll;
   if (arrived && (event || emptied)) announce(root, v, event, emptied);
+  if (won) celebrate(v, event, act.partyOver);
   if (arrived && event) playSound(event);
   if (dealing) dealTable(root, card);
   else if (arrived) animateTable(root, before, v, event, card, emptied);
@@ -426,6 +524,7 @@ export function renderHome(root, { name, code, install, act }) {
     install && h('div.install.push', {}, h('p', {}, 'Mettilo sul telefono come un’app.'), h('button.btn', { type: 'button', onclick: act.install }, 'Installa')),
     h('div.row.links', { class: install ? '' : 'push' },
       h('button.link', { type: 'button', onclick: act.rules }, 'Come si gioca'),
+      h('button.link', { type: 'button', onclick: () => act.badges() }, 'I tuoi badge'),
       h('button.link', { type: 'button', onclick: act.scores }, 'Classifica generale'),
       h('button.link', { type: 'button', onclick: act.voices }, 'Le tue reazioni')),
     recolors() && h('button.link', { type: 'button', onclick: act.colors }, 'I colori sembrano sbagliati?')));
@@ -514,8 +613,8 @@ export function renderLobby(root, state, { url, serverText, act }) {
     settings(state, act),
     h('div', {}, h('p.muted', {}, plural(members.length, 'giocatore', 'giocatori') + ' su 12'),
       h('ul.people', {}, members.map((m) => h('li', { class: m.online ? '' : 'off' }, m.bot && botIcon(), m.name,
-        h('span.tag', {}, [m.id === you && 'tu', m.id === 0 && 'crea la stanza', m.bot && 'bot', !m.online && 'scollegato'].filter(Boolean).join(', ')), badges(m.badges),
-        host && m.id !== 0 && !m.bot && h('button.link', { type: 'button', onclick: () => act.kick(m.id), 'aria-label': `Togli ${m.name}` }, 'Togli'))))),
+        h('span.tag', {}, [m.id === you && 'tu', m.id === 0 && 'crea la stanza', m.bot && 'bot', !m.online && 'scollegato'].filter(Boolean).join(', ')),
+        host && m.id !== 0 && !m.bot && h('button.link', { type: 'button', onclick: () => act.kick(m.id), 'aria-label': `Togli ${m.name}` }, 'Togli'), showcase(m, m.id === you, act))))),
     h('div.stack.push', {},
       host ? [
         h('p.muted', {}, online < 2 ? 'Invita qualcuno oppure aggiungi un bot.' : 'Durante la partita tieni l’app aperta: il tuo telefono fa da banco.'),
@@ -562,9 +661,9 @@ export function renderEnd(root, state, { rows, act }) {
     h('ol.steps', {}, [2, 1, 3].map(step)),
     others.length > 0 && h('p.muted', {}, `Fuori dal podio: ${others.join(', ')}`),
     v.awards?.length > 0 && h('section.awards', {}, h('h3', {}, 'Premi della partita'),
-      h('ul', {}, v.awards.filter((a) => AWARDS[a.id]).map((a) => h('li', {}, badge(a.id),
-        h('div', {}, h('b', {}, AWARDS[a.id].title), h('p', {}, h('span', {}, v.players[a.p].name), `: ${AWARDS[a.id].why(a.n)}`))))),
-      h('p.muted', {}, 'I badge restano finché non si esce dalla stanza.')),
+      h('ul', {}, v.awards.filter((a) => AWARDS[a.id]).map((a) => h('li', { class: a.total && levelOf(a.total) > levelOf(a.total - 1) ? 'up' : '' }, a.total ? framed(a.id, a.total) : badge(a.id),
+        h('div', {}, h('b', {}, AWARDS[a.id].title), a.total && h('span.level-tag', {}, levelOf(a.total) > levelOf(a.total - 1) && a.total > 1 ? `Sale a ${LEVELS[levelOf(a.total) - 1].title}` : LEVELS[levelOf(a.total) - 1].title), h('p', {}, h('span', {}, v.players[a.p].name), `: ${AWARDS[a.id].why(a.n)}`))))),
+      h('p.muted', {}, v.awards.some((a) => a.total) ? 'I badge entrano nella raccolta di chi li ha presi.' : 'Senza altre persone i badge valgono solo in questa stanza.')),
     !state.solo && h('section.stack', {}, h('h3', {}, 'Classifica generale'), standingsTable(rows, gained)),
     h('div.stack.push.dock', {},
       state.host ? h('button.btn.main', { type: 'button', onclick: act.again }, 'Nuova partita') : h('p', {}, 'Chi ha creato la stanza può iniziare una nuova partita.'),
@@ -573,7 +672,7 @@ export function renderEnd(root, state, { rows, act }) {
   if (party) {
     const r = root.querySelector('.p1 .medal').getBoundingClientRect();
     confetti({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, 90, 760);
-    if (my === 1) sound('win', calm.matches ? 0 : 600);
+    if (my === 1 && fanfare !== v.id) sound('win', calm.matches ? 0 : 600);
   }
 }
 
@@ -620,7 +719,7 @@ export const rulesContent = () => [
   h('h3', {}, 'Classifica generale'),
   list('3 punti al primo, 2 al secondo, 1 al terzo. L’ultimo non prende punti.', 'Ogni telefono conta le partite finite a cui ha partecipato, in base ai nomi: usate sempre lo stesso.', 'I bot non entrano in classifica e le partite da soli contro i bot non contano.'),
   h('h3', {}, 'Premi e badge'),
-  h('p', {}, 'A fine partita ne escono fino a cinque. Restano accanto al nome finché non si esce dalla stanza.'),
+  h('p', {}, 'A fine partita ne escono fino a cinque. Durante il gioco si vedono quelli presi nella stanza. Se si gioca fra persone entrano anche nella tua raccolta, che resta: più volte prendi lo stesso badge, più bella è la sua cornice.'),
   h('ul.all-badges', {}, Object.entries(AWARDS).map(([id, a]) => h('li', {}, badge(id), h('span', {}, h('b', {}, a.title), `: ${a.how}`)))),
   h('h3', {}, 'I colori sembrano sbagliati?'), ...colorHelp(),
 ];

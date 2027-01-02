@@ -1,7 +1,7 @@
 // Prima la rete, così tutti hanno la stessa versione; la copia salvata serve se la rete manca o è lenta.
-const CACHE = 'nove-carte-v13'; // uguale a BUILD in js/update.js
+const CACHE = 'nove-carte-v14'; // uguale a BUILD in js/update.js
 const FILES = [
-  './', 'style.css', 'js/app.js', 'js/ui.js', 'js/net.js', 'js/relay.js', 'js/engine.js', 'js/bot.js', 'js/fx.js', 'js/sound.js', 'js/update.js', 'js/guide.js', 'js/awards.js', 'js/voice.js', 'js/clip.js', 'js/scores.js', 'js/scan.js', 'vendor/jsqr.js',
+  './', 'style.css', 'js/app.js', 'js/ui.js', 'js/net.js', 'js/relay.js', 'js/engine.js', 'js/bot.js', 'js/fx.js', 'js/sound.js', 'js/update.js', 'js/guide.js', 'js/awards.js', 'js/voice.js', 'js/collection.js', 'js/clip.js', 'js/scores.js', 'js/scan.js', 'vendor/jsqr.js',
   'vendor/qrcode.js', 'vendor/bricolage.woff2',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png',
 ];

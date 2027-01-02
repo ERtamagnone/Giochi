@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, applyMove, legalMoves, viewFor, autoMove, rank, decksFor, minDecks } from '../js/engine.js';
 import { autoPlay, botMove } from '../js/bot.js';
-import { AWARDS, awardsFor } from '../js/awards.js';
+import { AWARDS, LEVELS, awardsFor, cleanBadges, levelOf, mergeBadges } from '../js/awards.js';
 import { DEAL, TIPS, guideGame, nextTip } from '../js/guide.js';
 import { decode, encode, isClip, MAX_MS, RATE, tidy } from '../js/clip.js';
 import { readFileSync } from 'node:fs';
@@ -289,7 +289,8 @@ test('contatori per i premi: giusti e mai visibili agli altri', () => {
   set(0, [c(2), c(10), c(3)]); set(1, [c(3, 1), c(4, 1), c(5, 1)]);
   applyMove(g, 0, { t: 'play', cards: [c(2)] });      // pesca il 10 di quadri
   applyMove(g, 0, { t: 'play', cards: [c(10), c(10, 1)] });
-  assert.deepEqual(g.players[0].stats, { taken: 0, tens: 2, twos: 1, risks: 0, fails: 0, adds: 0, burned: 2, set: 2, aces: 0, blinds: 0, peak: 0, copies: 0, spite: 0 });
+  const { tens, twos, burned, set: largest, taken } = g.players[0].stats;
+  assert.deepEqual([tens, twos, burned, largest, taken], [2, 1, 2, 2, undefined]);
   g.pile = [c(8)]; g.deck = [c(3, 2), c(9, 2)]; g.turn = 1;
   applyMove(g, 1, { t: 'risk' });                     // 9: va bene
   assert.equal(g.players[1].stats.risks, 1);
@@ -300,7 +301,7 @@ test('contatori per i premi: giusti e mai visibili agli altri', () => {
 });
 
 test('premi: soglie, parità, massimo due a testa e partite vecchie', () => {
-  const p = (o, place = 0) => ({ place, stats: { taken: 1, tens: 0, twos: 0, risks: 0, fails: 0, adds: 0, ...o } });
+  const p = (o, place = 0) => ({ place, stats: { taken: 1, tens: 1, twos: 0, risks: 0, fails: 0, adds: 0, ...o } });
   const ids = (list) => awardsFor(list).map((a) => a.id);
   assert.deepEqual(ids([p({ taken: 11, tens: 1 }), p({})]), []);
   assert.deepEqual(awardsFor([p({ tens: 3 }), p({ tens: 3 }), p({ twos: 2 })]), [{ id: 'time', p: 2, n: 2 }]);
@@ -312,7 +313,7 @@ test('premi: soglie, parità, massimo due a testa e partite vecchie', () => {
   assert.deepEqual(ids([p({ taken: 0 }), p({}, 1)]), []); // non è arrivato sul podio
   assert.deepEqual(ids([p({ peak: 15 }, 2), p({ peak: 9 }, 1)]), ['comeback']);
   assert.deepEqual(ids([p({ tens: 5 }), {}]), []);
-  assert.equal(Object.keys(AWARDS).length, 14);
+  assert.equal(Object.keys(AWARDS).length, 28);
   for (const a of Object.values(AWARDS)) assert.ok(a.title && a.how && a.why(3));
 });
 
@@ -411,4 +412,62 @@ test('registrazioni: piccole, fedeli, senza silenzi ai bordi e a volume uniforme
   assert.ok(isClip(encode(long)) && encode(long).length < 25000);
   assert.equal(tidy(new Float32Array(rate), rate), null);
   for (const bad of ['', 'a'.repeat(40000), '<b>', null, 3]) assert.ok(!isClip(bad));
+});
+
+test('contatori dei badge nuovi', () => {
+  const c = (r, s = 0) => s * 13 + r - 2;
+  const g = createGame(['a', 'b', 'c']);
+  applyMove(g, 0, { t: 'swap', up: g.players[0].up[0], hand: g.players[0].hand[0] });
+  applyMove(g, 0, { t: 'ready' });
+  applyMove(g, 0, { t: 'unready' });
+  const s = (i) => g.players[i].stats;
+  assert.equal(s(0).swaps, 2);
+  g.players.forEach((x) => { x.ready = true; });
+  const turn = (i, o, pile = g.pile) => Object.assign(g, { phase: 'play', turn: i, chain: null, pile, deck: [] }) && Object.assign(g.players[i], { up: [c(3), c(4), c(5)], down: [c(6), c(7), c(8)], ...o });
+  // un 10 subito dopo un 2
+  turn(0, { hand: [c(2), c(10), c(12), c(4)] }, [c(3)]);
+  applyMove(g, 0, { t: 'play', cards: [c(2)] });
+  applyMove(g, 0, { t: 'play', cards: [c(10)] });
+  assert.equal(s(0).combo, 1);
+  turn(0, {}); applyMove(g, 0, { t: 'play', cards: [c(12)] });
+  assert.deepEqual([s(0).court, s(0).streak], [1, 3]);
+  // b raccoglie due volte di fila, poi si vendica su c
+  turn(1, { hand: [c(3, 1), c(4, 1)] }); applyMove(g, 1, { t: 'take' });
+  assert.deepEqual([s(1).heap, s(1).double, s(0).spite, s(0).revenge], [1, undefined, 1, undefined]);
+  turn(1, {}, [c(14), c(14, 1)]); g.by = 2; applyMove(g, 1, { t: 'take' });
+  assert.deepEqual([s(1).heap, s(1).double], [2, 1]);
+  turn(1, {}, []); applyMove(g, 1, { t: 'play', cards: [c(14)] });
+  turn(2, { hand: [c(3, 2)] }); applyMove(g, 2, { t: 'take' });
+  assert.deepEqual([s(1).revenge, s(1).streak], [1, 1]);
+  // l'unica che va bene tra sei
+  turn(2, { hand: [3, 4, 5, 6, 7, 9].map((r) => c(r, 2)) }, [c(8)]); applyMove(g, 2, { t: 'play', cards: [c(9, 2)] });
+  assert.equal(s(2).needle, 1);
+  // mano finita per primo: vale una volta sola nella partita
+  turn(2, { hand: [c(9, 3)] }); applyMove(g, 2, { t: 'play', cards: [c(9, 3)] });
+  turn(0, { hand: [c(9)] }); applyMove(g, 0, { t: 'play', cards: [c(9)] });
+  assert.deepEqual([s(2).sprint, s(0).sprint], [1, undefined]);
+  // coperta fortunata che chiude la partita
+  turn(0, { hand: [], up: [null, null, null], down: [null, c(10, 3), null] }); applyMove(g, 0, { t: 'blind', slot: 1 });
+  assert.deepEqual([s(0).treasure, s(0).finale, g.players[0].place], [1, 1, 1]);
+  assert.ok(!JSON.stringify(viewFor(g, 1)).includes('streak'));
+});
+
+test('raccolta: livelli, dati sbagliati, unione senza doppi conteggi', () => {
+  assert.equal(levelOf(0), 0);
+  LEVELS.forEach((l, i) => { assert.equal(levelOf(l.times), i + 1); assert.equal(levelOf(l.times - 1), i); });
+  assert.equal(levelOf(9999), 5);
+  assert.deepEqual(cleanBadges({ king: 2, boh: 3, ace: -1, torch: 1.5, time: '4', magnet: 1e9 }), { magnet: 9999, king: 2 });
+  for (const bad of [null, undefined, 'x', 7, [], { __proto__: { king: 3 } }]) assert.deepEqual(cleanBadges(bad), {});
+  assert.deepEqual(mergeBadges({ king: 2, ace: 1 }, { king: 3 }), { king: 3, ace: 1 });
+  const a = { king: 3 };
+  assert.deepEqual(mergeBadges(mergeBadges(a, a), a), a);
+});
+
+test('premi di fine partita calcolati dalle carte rimaste e dal podio', () => {
+  const p = (place, left, stats = {}) => ({ place, hand: Array(left).fill(5), up: [null, null, null], down: [null, null, null], stats: { taken: 1, tens: 1, ...stats } });
+  const ids = (l) => awardsFor(l).map((a) => a.id);
+  assert.deepEqual(ids([p(1, 0), p(2, 0), p(3, 1)]), ['nearly']);
+  assert.deepEqual(ids([p(1, 0), p(2, 0), p(3, 4)]), []);
+  assert.deepEqual(ids([p(1, 0, { tens: 0 }), p(2, 0), p(3, 4)]), ['plain']);
+  assert.ok(awardsFor([{ place: 1, stats: {} }, { place: 2, stats: { taken: 20 } }]).length); // senza carte né contatori nuovi
 });

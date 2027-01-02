@@ -2,16 +2,17 @@
 // tiene lo stato, controlla le mosse e manda a ciascuno solo ciò che può vedere.
 import { createGame, applyMove, viewFor, rank, MoveError, MAX_PLAYERS, MIN_PLAYERS, MAX_DECKS, decksFor, minDecks } from './engine.js';
 import { autoPlay, BOT_NAMES } from './bot.js';
-import { awardsFor } from './awards.js';
+import { awardsFor, mergeBadges } from './awards.js';
 import { guideGame } from './guide.js';
 import { Relay, SERVERS, makeKeys, sharedKey, seal, unseal, topicFor, voiceKey, fingerprint } from './relay.js';
 
-const VERSION = 6; // da aumentare se cambiano i messaggi o le regole
+const VERSION = 7; // da aumentare se cambiano i messaggi o le regole
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // senza I e O, facili da confondere
 const PING_MS = 4000;
 const DEAD_MS = 13000;
 const AUTO_MS = 1100;
 const BURN_MS = 700;   // il fuoco del 10 dura più delle altre giocate
+const PARTY_MS = 3400;  // la festa per chi finisce per primo
 const REACT_MS = 2800; // tra una reazione e la successiva della stessa persona
 
 export const CODE_LENGTH = 5;
@@ -132,7 +133,7 @@ export class Host {
       this.decks = saved.decks || null;
       this.solo = !!saved.solo;
       this.guide = saved.guide || null;
-      this.kept = saved.kept || {};
+      this.kept = Object.fromEntries(Object.entries(saved.kept || {}).map(([k, v]) => [k, v.badges || v.total ? v : { badges: v }])); // prima della raccolta c'erano solo i badge
       this.voiceKey = saved.voiceKey;
       this.game = saved.game;
       this.seats = saved.seats;
@@ -148,6 +149,7 @@ export class Host {
       this.seats = [];
       this.nextId = 1;
     }
+    this.members[0].total = mergeBadges(this.members[0].total, store.get('badges'));
     this.voiceKey ||= newToken();
     this.reacted = new Map(); // id giocatore -> ora dell'ultima reazione
     this.since = Date.now();
@@ -244,7 +246,7 @@ export class Host {
       if (this.game) return refuse('La partita è già iniziata. Potrai entrare alla prossima.');
       if (this.members.length >= MAX_PLAYERS) this.removeBot(); // un amico prende il posto di un bot
       if (this.members.length >= MAX_PLAYERS) return refuse('La stanza è piena: massimo 12 giocatori.');
-      m = { id: this.nextId++, token: msg.token, name: this.uniqueName(msg.name), online: true, auto: false, badges: this.kept[msg.token] };
+      m = { id: this.nextId++, token: msg.token, name: this.uniqueName(msg.name), online: true, auto: false, ...this.kept[msg.token] };
       delete this.kept[msg.token];
       this.members.push(m);
     }
@@ -252,6 +254,7 @@ export class Host {
     if (old && old !== conn) { old.member = undefined; old.send({ t: 'refused', text: 'Ti sei collegato da un’altra finestra.' }); }
     conn.member = m.id;
     this.conns.set(m.id, conn);
+    m.total = mergeBadges(m.total, msg.badges);
     m.online = true;
     m.auto = false;
     this.changed();
@@ -271,7 +274,7 @@ export class Host {
     conn.member = undefined;
     const m = this.member(id);
     if (!m) return;
-    if (this.game) { m.online = false; m.auto = true; m.token = null; m.badges = undefined; } // uscendo i badge si annullano
+    if (this.game) { m.online = false; m.auto = true; m.token = null; m.badges = undefined; } // uscendo i badge della stanza si annullano
     else this.members = this.members.filter((x) => x !== m);
     this.changed();
   }
@@ -316,15 +319,20 @@ export class Host {
     this.changed();
   }
 
-  /** A fine partita assegna i premi: diventano badge, che si sommano finché si resta nella stanza. */
+  /** A fine partita assegna i premi: diventano badge della stanza e, se si gioca fra persone, entrano nella raccolta. */
   reward() {
     const g = this.game;
     if (g?.phase !== 'end' || g.awards || this.guide) return;
     g.awards = awardsFor(g.players);
-    for (const { id, p } of g.awards) {
+    const real = this.seats.filter((id) => !this.member(id)?.bot).length > 1;
+    for (const a of g.awards) {
+      const { id, p } = a;
       const m = this.member(this.seats[p]);
       if (!m || (!m.bot && m.id !== 0 && !m.token)) continue; // è uscito dalla stanza
       m.badges = { ...m.badges, [id]: (m.badges?.[id] || 0) + 1 };
+      if (!real || m.bot) continue;
+      a.total = (m.total?.[id] || 0) + 1;
+      m.total = { ...m.total, [id]: a.total };
     }
   }
 
@@ -342,7 +350,7 @@ export class Host {
     if (this.game?.phase !== 'end') return;
     this.game = null;
     this.seats = [];
-    for (const m of this.members) if (!m.online && m.token && m.badges) this.kept[m.token] = m.badges;
+    for (const m of this.members) if (!m.online && m.token) this.kept[m.token] = { badges: m.badges, total: m.total };
     this.members = this.members.filter((m) => m.online);
     this.changed();
   }
@@ -399,6 +407,7 @@ export class Host {
     if (g.chain && !adding && !auto(g.chain.p)) wait = this.guide ? 10000 : AUTO_MS * 3; // tempo per aggiungere una carta uguale, e per leggere il suggerimento
     const last = g.log[g.log.length - 1];
     if (g.phase === 'play' && last?.k === 'play' && rank(last.cards[0]) === 10) wait += BURN_MS;
+    if (g.phase === 'play' && last?.place === 1) wait += PARTY_MS;
     this.autoTimer = setTimeout(() => {
       if (g !== this.game || !auto(seat)) return;
       const think = () => autoPlay(g, seat, bot(seat));
@@ -415,7 +424,7 @@ export class Host {
       const n = this.members.length;
       return {
         ...base, stage: 'lobby', you: id,
-        members: this.members.map(({ id: mid, name, online, bot, badges }) => ({ id: mid, name, online, bot: !!bot, badges })),
+        members: this.members.map(({ id: mid, name, online, bot, total }) => ({ id: mid, name, online, bot: !!bot, total })),
         bots: this.members.filter((m) => m.bot).length,
         decks: { count: Math.max(this.decks || decksFor(n), minDecks(n)), min: minDecks(n), max: MAX_DECKS, best: decksFor(n) },
       };
@@ -429,7 +438,7 @@ export class Host {
       p.badges = m?.badges;
       p.isHost = this.seats[i] === 0;
     });
-    if (this.game.awards) view.awards = this.game.awards;
+    if (this.game.awards) { view.awards = this.game.awards; view.total = this.member(id)?.total; }
     return { ...base, stage: 'game', view };
   }
 
@@ -505,7 +514,7 @@ export class Guest {
       const now = Date.now();
       if (channel && !this.linked && !(now - this.greeted < 1000)) { // i "welcome" arrivano da più server
         this.greeted = now;
-        channel.send({ t: 'hello', v: VERSION, token: this.token, name: this.name });
+        channel.send({ t: 'hello', v: VERSION, token: this.token, name: this.name, badges: store.get('badges') || {} });
       }
     } else if (msg.k === 'reset') {
       if (!this.linked && !this.hostKey) return;
